@@ -1,0 +1,313 @@
+extends Node3D
+## Drivable sea trial: one ship on the recovered Gerstner sea, over real seabed and coast
+## from the bundled world data. Floating origin keeps Godot's 32-bit positions precise.
+##
+## Keys: W/S telegraph, A/D rudder, Q/E bow thruster, Z autopilot hold, 1-6 change ship,
+## T cycle time compression (1x, 10x, 100x, 1000x; the sea and ship motion stay at 1x),
+## C change camera.
+
+const SHIP_IDS := ["rib", "pilot", "tug", "ferry", "coaster", "feeder"]
+const M_PER_DEG_LAT := 110540.0
+const TERRAIN_CELLS := 128
+const TERRAIN_SPAN := 24000.0
+const REBASE_M := 4000.0
+## Eye position on each bridge: (metres forward of midships, metres above the waterline).
+const BRIDGE_EYE := {"rib": Vector2(-1.3, 2.7), "pilot": Vector2(3.8, 3.6), "tug": Vector2(3.9, 7.9),
+	"ferry": Vector2(35.7, 22.6), "coaster": Vector2(-27.0, 11.4), "feeder": Vector2(-47.5, 20.9)}
+
+@export var ship_id := "tug"
+@export var start_lon := -76.835   # Kingston Harbour, Jamaica
+@export var start_lat := 17.955
+@export var start_heading_deg := 270.0
+@export var sea_state := 0.7
+
+var specs: Dictionary
+var world := WorldData.new()
+var sim: VesselSim
+var ship_node: Node3D
+var origin_ll := Vector2.ZERO        # lon/lat of the floating origin
+var sea: MeshInstance3D
+var sea_mat: ShaderMaterial
+var terrain: MeshInstance3D
+var terrain_center := Vector2(INF, INF)
+var depth_tex: ImageTexture
+var cam: Camera3D
+var cam_mode := 0
+var telegraph := 0.0
+var rudder_deg := 0.0
+var thruster := 0.0
+var time_scale_i := 0
+var hud: Label
+const TIME_SCALES := [1, 10, 100, 1000]
+
+
+func _ready() -> void:
+	specs = JSON.parse_string(FileAccess.get_file_as_string("res://ships/specs.json"))
+	world.open("res://world/world_1m.swld", "res://world/coast_15s.swld")
+	origin_ll = Vector2(start_lon, start_lat)
+	_environment()
+	_sea()
+	terrain = MeshInstance3D.new()
+	add_child(terrain)
+	cam = Camera3D.new()
+	cam.far = 30000.0
+	add_child(cam)
+	cam.current = true
+	hud = Label.new()
+	hud.position = Vector2(16, 12)
+	hud.add_theme_font_size_override("font_size", 20)
+	hud.add_theme_color_override("font_color", Color.WHITE)
+	hud.add_theme_color_override("font_outline_color", Color.BLACK)
+	hud.add_theme_constant_override("outline_size", 6)
+	var layer := CanvasLayer.new()
+	layer.add_child(hud)
+	add_child(layer)
+	spawn(ship_id)
+
+
+func spawn(id: String) -> void:
+	ship_id = id
+	var keep_pos := Vector2.ZERO
+	var keep_heading := deg_to_rad(start_heading_deg)
+	if sim:
+		keep_pos = sim.pos
+		keep_heading = sim.heading
+	sim = VesselSim.new(id, specs)
+	sim.pos = keep_pos
+	sim.heading = keep_heading
+	sim.sea_state = sea_state
+	sim.wind = Vector2(-6.0, 2.0)
+	sim.depth_fn = depth_at_local
+	if depth_at_local(sim.pos.x, sim.pos.y) < sim.nav_draft * 1.6 + 4.0:
+		sim.pos = find_deep_water(sim.pos, sim.nav_draft * 1.6 + 4.0)
+	if ship_node:
+		ship_node.queue_free()
+	ship_node = HullBuilder.new().build(id, specs)
+	add_child(ship_node)
+	telegraph = 0.0
+	rudder_deg = 0.0
+	_rebuild_terrain(true)
+
+
+# ------------------------------------------------------------- geography
+
+func ll_of_local(p: Vector2) -> Vector2:
+	var m_per_deg_lon := 111320.0 * cos(deg_to_rad(origin_ll.y))
+	return Vector2(origin_ll.x + p.x / m_per_deg_lon, origin_ll.y + p.y / M_PER_DEG_LAT)
+
+
+func depth_at_local(east: float, north: float) -> float:
+	var ll := ll_of_local(Vector2(east, north))
+	var s := world.sample(ll.x, ll.y)
+	if int(s.z) < WorldData.CLASS_SEA:
+		return -maxf(s.x, 0.5)
+	return s.y - s.x
+
+
+## Nearest point (spiral search out to 15 km) with at least min_depth metres of water.
+func find_deep_water(around: Vector2, min_depth: float) -> Vector2:
+	var step := 150.0
+	for ring in 100:
+		var n := maxi(1, ring * 6)
+		for k in n:
+			var a := TAU * k / n
+			var p := around + Vector2(cos(a), sin(a)) * ring * step
+			if depth_at_local(p.x, p.y) >= min_depth:
+				return p
+	return around
+
+
+func _rebase() -> void:
+	# Floating origin: move the lon/lat origin to the ship and shift local coordinates.
+	if sim.pos.length() < REBASE_M:
+		return
+	origin_ll = ll_of_local(sim.pos)
+	terrain_center -= sim.pos
+	sim.wave_offset += sim.pos
+	sim.pos = Vector2.ZERO
+
+
+func _rebuild_terrain(force := false) -> void:
+	var c := sim.pos if sim else Vector2.ZERO
+	if not force and terrain_center.distance_to(c) < TERRAIN_SPAN * 0.25:
+		return
+	terrain_center = c
+	var n := TERRAIN_CELLS
+	var step := TERRAIN_SPAN / n
+	var heights := PackedFloat32Array()
+	heights.resize((n + 1) * (n + 1))
+	var img := Image.create(n + 1, n + 1, false, Image.FORMAT_RF)
+	for j in n + 1:
+		for i in n + 1:
+			var p := c + Vector2((i - n * 0.5) * step, (n * 0.5 - j) * step)
+			var ll := ll_of_local(p)
+			var s := world.sample(ll.x, ll.y)
+			var h := s.x if int(s.z) < WorldData.CLASS_SEA else s.x - s.y
+			heights[j * (n + 1) + i] = h
+			img.set_pixel(i, j, Color(clampf(-h, -50.0, 2000.0) / 2000.0, 0, 0))
+	depth_tex = ImageTexture.create_from_image(img)
+	sea_mat.set_shader_parameter("depth_tex", depth_tex)
+	sea_mat.set_shader_parameter("depth_origin", Vector2(c.x - TERRAIN_SPAN * 0.5, -c.y - TERRAIN_SPAN * 0.5))
+	sea_mat.set_shader_parameter("depth_span", TERRAIN_SPAN)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in n:
+		for i in n:
+			var quad := [Vector2i(i, j), Vector2i(i + 1, j), Vector2i(i + 1, j + 1), Vector2i(i, j + 1)]
+			var pts: Array[Vector3] = []
+			var cols: Array[Color] = []
+			for q: Vector2i in quad:
+				var h := heights[q.y * (n + 1) + q.x]
+				pts.append(Vector3((q.x - n * 0.5) * step, h, (q.y - n * 0.5) * step))
+				cols.append(_ground_colour(h))
+			for k: int in [0, 1, 2, 0, 2, 3]:
+				st.set_color(cols[k])
+				st.add_vertex(pts[k])
+	st.generate_normals()
+	var mesh := st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.95
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, m)
+	terrain.mesh = mesh
+
+
+func _ground_colour(h: float) -> Color:
+	if h < -2.0:
+		return Color(0.55, 0.52, 0.42).darkened(clampf(-h / 60.0, 0.0, 0.7))
+	if h < 3.0:
+		return Color(0.62, 0.58, 0.44)
+	if h < 400.0:
+		return Color(0.30, 0.45, 0.20).lerp(Color(0.25, 0.38, 0.18), h / 400.0)
+	return Color(0.42, 0.40, 0.33).lerp(Color(0.6, 0.6, 0.58), clampf((h - 400.0) / 1500.0, 0.0, 1.0))
+
+
+# ------------------------------------------------------------- scene
+
+func _environment() -> void:
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.22, 0.42, 0.72)
+	sm.sky_horizon_color = Color(0.72, 0.80, 0.86)
+	sky.sky_material = sm
+	e.background_mode = Environment.BG_SKY
+	e.sky = sky
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	e.tonemap_mode = Environment.TONE_MAPPER_ACES
+	e.tonemap_exposure = 0.85
+	e.fog_enabled = true
+	e.fog_density = 0.00012
+	e.fog_light_color = Color(0.72, 0.8, 0.86)
+	env.environment = e
+	add_child(env)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-40, -30, 0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 800.0
+	add_child(sun)
+
+
+func _sea() -> void:
+	sea = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(6000, 6000)
+	pm.subdivide_width = 300
+	pm.subdivide_depth = 300
+	sea.mesh = pm
+	sea_mat = ShaderMaterial.new()
+	sea_mat.shader = load("res://sea/ocean_simple.gdshader")
+	sea_mat.set_shader_parameter("wave_a", Waves.shader_a(sea_state))
+	sea_mat.set_shader_parameter("wave_b", Waves.shader_b())
+	sea.material_override = sea_mat
+	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(sea)
+	# far sea beyond the detailed patch
+	var far := MeshInstance3D.new()
+	var fm := PlaneMesh.new()
+	fm.size = Vector2(60000, 60000)
+	far.mesh = fm
+	far.position.y = -0.4
+	far.material_override = sea_mat
+	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(far)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed:
+		match event.keycode:
+			KEY_W: telegraph = minf(telegraph + 0.25, 1.0)
+			KEY_S: telegraph = maxf(telegraph - 0.25, -1.0)
+			KEY_A: rudder_deg = maxf(rudder_deg - 5.0, -35.0)
+			KEY_D: rudder_deg = minf(rudder_deg + 5.0, 35.0)
+			KEY_X: rudder_deg = 0.0
+			KEY_Q: thruster = maxf(thruster - 0.5, -1.0)
+			KEY_E: thruster = minf(thruster + 0.5, 1.0)
+			KEY_Z:
+				sim.autopilot = not sim.autopilot
+				sim.autopilot_heading = sim.heading
+			KEY_T: time_scale_i = (time_scale_i + 1) % TIME_SCALES.size()
+			KEY_C: cam_mode = (cam_mode + 1) % 3
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
+				spawn(SHIP_IDS[event.keycode - KEY_1])
+
+
+func apply_controls() -> void:
+	sim.set_telegraph(telegraph)
+	if not sim.autopilot:
+		sim.set_rudder_deg(rudder_deg)
+	sim.set_bow_thruster(thruster)
+	var n := 0
+	for q in sim.propulsors:
+		if q.kind == VesselSim.Kind.AZIMUTH:
+			# ASD tug on the simple controls: pods follow the telegraph and the wheel
+			var back := telegraph < 0.0
+			sim.set_azimuth(n, absf(telegraph), (180.0 if back else 0.0) - rudder_deg)
+			n += 1
+
+
+func _physics_process(delta: float) -> void:
+	apply_controls()
+	sim.step(delta)
+	var extra := float(TIME_SCALES[time_scale_i] - 1) * delta
+	if extra > 0.0:
+		sim.fast_forward(extra)   # voyage moves on; waves and ship motion stay at 1x
+	_rebase()
+	_rebuild_terrain()
+	for e in sim.events:
+		print("event: ", e)
+
+
+func _process(_delta: float) -> void:
+	sea_mat.set_shader_parameter("wave_time", sim.time)
+	ship_node.transform = sim.transform_from(sim.pos)
+	var shift := Vector3(-sim.pos.x, 0.0, sim.pos.y)
+	terrain.position = Vector3(terrain_center.x, 0, -terrain_center.y) + shift
+	var abs_pos := sim.pos + sim.wave_offset
+	sea_mat.set_shader_parameter("wave_shift", Vector2(abs_pos.x, -abs_pos.y))
+	sea_mat.set_shader_parameter("depth_shift", Vector2(sim.pos.x, -sim.pos.y))
+	_camera()
+	var ll := ll_of_local(sim.pos)
+	hud.text = "%s   %.1f kn   heading %03d   telegraph %+d%%   rudder %+.0f   depth %.1f m   under keel %.1f m%s\n%.4f%s %.4f%s   time x%d%s%s" % [
+		sim.display_name, sim.speed_knots(), int(rad_to_deg(sim.heading)), int(telegraph * 100), rad_to_deg(sim.rudder),
+		sim.water_depth, sim.keel_clearance, "   AGROUND" if sim.aground else "",
+		absf(ll.y), "N" if ll.y >= 0 else "S", absf(ll.x), "E" if ll.x >= 0 else "W", TIME_SCALES[time_scale_i],
+		"   autopilot" if sim.autopilot else "", "   bow thruster %+d%%" % int(thruster * 100) if thruster != 0.0 else ""]
+
+
+func _camera() -> void:
+	var L := sim.length
+	var fwd := Vector3(sin(sim.heading), 0, -cos(sim.heading))
+	var right := Vector3(cos(sim.heading), 0, sin(sim.heading))
+	match cam_mode:
+		0:
+			var p := -fwd * (L * 1.1 + 8.0) + Vector3.UP * (L * 0.28 + 3.0) + right * L * 0.35
+			cam.look_at_from_position(p, fwd * L * 0.2 + Vector3.UP * L * 0.03)
+		1:
+			var e: Vector2 = BRIDGE_EYE.get(sim.id, Vector2(0.0, 5.0))
+			var bridge := fwd * e.x + Vector3.UP * e.y
+			cam.look_at_from_position(bridge, bridge + fwd * 200.0 + Vector3.DOWN * e.y * 0.6)
+		2:
+			cam.look_at_from_position(Vector3.UP * (L * 4.0 + 60.0) - fwd * (L * 1.5 + 10.0), fwd * L * 0.5)

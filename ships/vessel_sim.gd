@@ -101,6 +101,7 @@ var autopilot_heading := 0.0
 var wind := Vector2.ZERO      # world (east, north), m/s, direction the air moves toward
 var current := Vector2.ZERO   # world (east, north), m/s
 var sea_state := 0.0          # Waves sea parameter
+var wave_offset := Vector2.ZERO  # accumulated floating-origin shifts, keeps the sea continuous
 var depth_fn: Callable        # func(east: float, north: float) -> water depth m (<= 0 on land)
 
 # outputs
@@ -507,7 +508,8 @@ func _seakeeping(dt: float) -> void:
 		var half := 0.4 * length
 		var hb := 0.45 * beam
 		var gp := func(world: Vector2) -> float:
-			return Waves.height(Vector2(world.x, -world.y), time, sea_state)
+			var a := world + wave_offset
+			return Waves.height(Vector2(a.x, -a.y), time, sea_state)
 		var bow: float = gp.call(pos + f * half)
 		var stern: float = gp.call(pos - f * half)
 		var mid: float = gp.call(pos)
