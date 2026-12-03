@@ -12,7 +12,7 @@ const TERRAIN_CELLS := 128
 const TERRAIN_SPAN := 24000.0
 const REBASE_M := 4000.0
 ## Eye position on each bridge: (metres forward of midships, metres above the waterline).
-const BRIDGE_EYE := {"rib": Vector2(-1.3, 2.7), "pilot": Vector2(3.8, 3.6), "tug": Vector2(3.9, 7.9),
+const BRIDGE_EYE := {"rib": Vector2(-1.3, 2.7), "pilot": Vector2(3.8, 3.6), "tug": Vector2(4.6, 6.6),
 	"ferry": Vector2(35.7, 22.6), "coaster": Vector2(-27.0, 11.4), "feeder": Vector2(-47.5, 20.9)}
 
 @export var ship_id := "tug"
@@ -82,11 +82,19 @@ func spawn(id: String) -> void:
 		sim.pos = find_deep_water(sim.pos, sim.nav_draft * 1.6 + 4.0)
 	if ship_node:
 		ship_node.queue_free()
-	ship_node = HullBuilder.new().build(id, specs)
+	ship_node = load_ship_model(id, specs)
 	add_child(ship_node)
 	telegraph = 0.0
 	rudder_deg = 0.0
 	_rebuild_terrain(true)
+
+
+## Blender-built model (ships/models/<id>.glb) when there is one, else the procedural hull.
+static func load_ship_model(id: String, all_specs: Dictionary) -> Node3D:
+	var path := "res://ships/models/%s.glb" % id
+	if ResourceLoader.exists(path):
+		return (load(path) as PackedScene).instantiate()
+	return HullBuilder.new().build(id, all_specs)
 
 
 # ------------------------------------------------------------- geography

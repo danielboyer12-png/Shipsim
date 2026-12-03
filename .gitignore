@@ -1,2 +1,3 @@
 .godot/
 world/*.swld
+__pycache__/
