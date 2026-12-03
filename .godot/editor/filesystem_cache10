@@ -1,8 +1,12 @@
 9cad1ddce9e5a63143ba340c9520626b
 ::res://::1796336304
-::res://sea/::1796336304
-::res://ships/::1796336304
-::res://tests/::1796336304
+::res://sea/::1796336895
+waves.gd::GDScript::275846896008398121::1796336895::0::1::::Waves<>RefCounted<><>0<>0<><>::
+::res://ships/::1796336873
+specs.json::JSON::-1::1796336759::0::1::::<><><>0<>0<><>::
+vessel_sim.gd::GDScript::5987114329063233802::1796336895::0::1::::VesselSim<>RefCounted<><>0<>0<><>::
+::res://tests/::1796336913
 test_world.gd::GDScript::8360287752057343049::1796336304::0::1::::<>SceneTree<><>0<>0<><>::
-::res://world/::1796336304
-world_data.gd::GDScript::2087051746948073886::1796336304::0::1::::WorldData<>RefCounted<><>0<>0<><>::
+trials.gd::GDScript::5858630072840205119::1796336913::0::1::::<>SceneTree<><>0<>0<><>::
+::res://world/::1796336674
+world_data.gd::GDScript::2087051746948073886::1796336674::0::1::::WorldData<>RefCounted<><>0<>0<><>::
