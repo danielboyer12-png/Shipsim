@@ -2,3 +2,4 @@
 world/*.swld
 __pycache__/
 world/*.wcol
+build/
