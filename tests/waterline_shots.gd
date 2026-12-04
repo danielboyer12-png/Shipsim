@@ -22,6 +22,10 @@ func _initialize() -> void:
 	if a.size() > 4: warm = int(a[4])
 	trial = load("res://game/sea_trial.gd").new()
 	trial.ship_id = id
+	# optional place, weather and sun for water-colour checks
+	if OS.get_environment("START_LON") != "":
+		trial.start_lon = float(OS.get_environment("START_LON"))
+		trial.start_lat = float(OS.get_environment("START_LAT"))
 	root.add_child(trial)
 
 func _process(_d: float) -> bool:
@@ -33,6 +37,8 @@ func _process(_d: float) -> bool:
 		trial.telegraph = frac
 		trial.sim.u = trial.sim.max_speed * frac
 		if a.size() > 3 and trial.get("waterline"): trial.waterline.quality = int(a[3])
+		if OS.get_environment("WEATHER") != "": trial.weather = int(OS.get_environment("WEATHER"))
+		if OS.get_environment("SUN") != "": trial.sun_elev_deg = float(OS.get_environment("SUN"))
 		if OS.get_environment("NOWAKE") != "" and trial.get("waterline"): trial.waterline._wake.visible = false
 		if trial.get("waterline"):
 			var w = trial.waterline

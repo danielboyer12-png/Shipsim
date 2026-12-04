@@ -9,12 +9,14 @@ uniform float odometer = 0.0;   // metres the ship has travelled
 uniform float stern_half_beam = 3.0;
 uniform float hull_length = 30.0;
 uniform float max_age = 80.0;
+uniform float tail_odometer = 0.0;  // odometer at the oldest trail point: the tail fades in from there
 uniform int fx_quality = 1;
 varying float side;     // -1 port edge .. +1 starboard edge
 varying float age;
 varying float behind;   // metres of the ship's track since this point
 varying float halfw;
 varying float spd;
+varying float from_tail;
 varying vec2 apos;      // absolute xz, for noise that sticks to the water
 varying vec2 track;     // direction of travel at this point
 
@@ -22,6 +24,7 @@ void vertex() {
 	side = UV.x;
 	age = now - UV.y;
 	behind = odometer - UV2.x;
+	from_tail = UV2.x - tail_odometer;
 	spd = UV2.y;
 	vec2 perp = NORMAL.xz;
 	track = vec2(perp.y, -perp.x);
@@ -45,7 +48,7 @@ void vertex() {
 
 void fragment() {
 	if (!FRONT_FACING) NORMAL = -NORMAL;   // the strip can face either way; foam is lit from above
-	float life = 1.0 - smoothstep(0.55, 1.0, age / max_age);
+	float life = (1.0 - smoothstep(0.55, 1.0, age / max_age)) * smoothstep(0.0, 0.5 * hull_length + 6.0, from_tail);
 	float spd_k = clamp(spd / 6.0, 0.0, 1.0);
 	float xm = side * halfw;                      // metres from the track
 	float n1 = sea_noise(apos * 0.45 + vec2(0.0, now * 0.15));
@@ -91,7 +94,9 @@ void fragment() {
 	float scar_a = scar * 0.35 * life;
 	vec3 base_col = mix(ripple_col, vec3(0.16, 0.42, 0.46), scar_a / max(scar_a + ripple_a, 1e-3));
 	ALBEDO = mix(base_col, vec3(0.92, 0.95, 0.95), smoothstep(0.0, 0.25, foam));
-	ALPHA = clamp(max(foam * 0.95, max(ripple_a, scar_a)), 0.0, 1.0) * edge_fade;
+	// tint and ripples fade softly toward the wedge edges and in at the stern, so the strip never shows
+	float soft = smoothstep(1.0, 0.55, abs(side)) * smoothstep(0.0, 1.5, age);
+	ALPHA = clamp(max(foam * 0.95, max(ripple_a, scar_a) * soft), 0.0, 1.0) * edge_fade;
 	ROUGHNESS = mix(0.12, 0.75, foam);
 	SPECULAR = 0.3;
 }

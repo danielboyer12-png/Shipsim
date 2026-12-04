@@ -4,7 +4,8 @@ extends Node3D
 ##
 ## Keys: W/S telegraph, A/D rudder, Q/E bow thruster, Z autopilot hold, 1-6 change ship,
 ## T cycle time compression (1x, 10x, 100x, 1000x; the sea and ship motion stay at 1x),
-## C change camera, F cycle water effects quality (low, medium, high).
+## C change camera, F cycle water effects quality (low, medium, high), K cycle weather
+## (clear, overcast, storm), L cycle time of day.
 
 const SHIP_IDS := ["rib", "pilot", "tug", "ferry", "coaster", "feeder"]
 const M_PER_DEG_LAT := 110540.0
@@ -43,12 +44,21 @@ var thruster := 0.0
 var time_scale_i := 0
 var hud: Label
 var waterline: Waterline
+var water_colour := WaterColour.new()
+var colour_tex: ImageTexture
+var sun: DirectionalLight3D
+var env_res: Environment
+var weather := 0          # 0 clear, 1 overcast, 2 storm
+var sun_elev_deg := 40.0
+var cloud_now := 0.0
+var storm_now := 0.0
 const TIME_SCALES := [1, 10, 100, 1000]
 
 
 func _ready() -> void:
 	specs = JSON.parse_string(FileAccess.get_file_as_string("res://ships/specs.json"))
 	world.open("res://world/world_1m.swld", "res://world/coast_15s.swld")
+	water_colour.open()
 	origin_ll = Vector2(start_lon, start_lat)
 	_environment()
 	_sea()
@@ -163,6 +173,7 @@ func _rebuild_terrain(force := false) -> void:
 			img.set_pixel(i, j, Color(clampf(-h, -50.0, 2000.0) / 2000.0, 0, 0))
 	depth_tex = ImageTexture.create_from_image(img)
 	sea_mat.set_shader_parameter("depth_tex", depth_tex)
+	_rebuild_colour(c, step)
 	sea_mat.set_shader_parameter("depth_origin", Vector2(c.x - TERRAIN_SPAN * 0.5, -c.y - TERRAIN_SPAN * 0.5))
 	sea_mat.set_shader_parameter("depth_span", TERRAIN_SPAN)
 	var st := SurfaceTool.new()
@@ -189,6 +200,24 @@ func _rebuild_terrain(force := false) -> void:
 	terrain.mesh = mesh
 
 
+## Regional water colour for the same patch as the depth texture (a coarser grid is plenty:
+## the satellite map is ~14 km per pixel).
+func _rebuild_colour(c: Vector2, _step: float) -> void:
+	if water_colour.img == null:
+		sea_mat.set_shader_parameter("water_colour_on", false)
+		return
+	var n := 32
+	var cimg := Image.create(n + 1, n + 1, false, Image.FORMAT_RGBA8)
+	for j in n + 1:
+		for i in n + 1:
+			var p := c + Vector2((float(i) / n - 0.5) * TERRAIN_SPAN, (0.5 - float(j) / n) * TERRAIN_SPAN)
+			var ll := ll_of_local(p)
+			cimg.set_pixel(i, j, water_colour.sample(ll.x, ll.y))
+	colour_tex = ImageTexture.create_from_image(cimg)
+	sea_mat.set_shader_parameter("water_colour_tex", colour_tex)
+	sea_mat.set_shader_parameter("water_colour_on", true)
+
+
 func _ground_colour(h: float) -> Color:
 	if h < -2.0:
 		return Color(0.55, 0.52, 0.42).darkened(clampf(-h / 60.0, 0.0, 0.7))
@@ -204,6 +233,7 @@ func _ground_colour(h: float) -> Color:
 func _environment() -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
+	env_res = e
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
 	sm.sky_top_color = Color(0.22, 0.42, 0.72)
@@ -219,7 +249,7 @@ func _environment() -> void:
 	e.fog_light_color = Color(0.72, 0.8, 0.86)
 	env.environment = e
 	add_child(env)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-40, -30, 0)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 800.0
@@ -263,6 +293,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_T: time_scale_i = (time_scale_i + 1) % TIME_SCALES.size()
 			KEY_C: cam_mode = (cam_mode + 1) % 3
 			KEY_F: waterline.quality = (waterline.quality + 1) % 3
+			KEY_K: weather = (weather + 1) % 3
+			KEY_L: sun_elev_deg = [40.0, 12.0, 3.0, 65.0][([40.0, 12.0, 3.0, 65.0].find(sun_elev_deg) + 1) % 4]
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
 				spawn(SHIP_IDS[event.keycode - KEY_1])
 
@@ -302,6 +334,7 @@ func _process(_delta: float) -> void:
 	sea_mat.set_shader_parameter("wave_shift", Vector2(abs_pos.x, -abs_pos.y))
 	sea_mat.set_shader_parameter("depth_shift", Vector2(sim.pos.x, -sim.pos.y))
 	waterline.update(sim, abs_pos, sea_mat, _delta)
+	_weather_and_light(_delta)
 	_camera()
 	var ll := ll_of_local(sim.pos)
 	hud.text = "%s   %.1f kn   heading %03d   telegraph %+d%%   rudder %+.0f   depth %.1f m   under keel %.1f m%s\n%.4f%s %.4f%s   time x%d%s%s" % [
@@ -309,6 +342,31 @@ func _process(_delta: float) -> void:
 		sim.water_depth, sim.keel_clearance, "   AGROUND" if sim.aground else "",
 		absf(ll.y), "N" if ll.y >= 0 else "S", absf(ll.x), "E" if ll.x >= 0 else "W", TIME_SCALES[time_scale_i],
 		"   autopilot" if sim.autopilot else "", "   bow thruster %+d%%" % int(thruster * 100) if thruster != 0.0 else ""]
+
+
+## Simple weather and sun for the sea trial (a real weather system can drive the same uniforms).
+func _weather_and_light(delta: float) -> void:
+	var cloud_t: float = [0.0, 0.85, 1.0][weather]
+	var storm_t: float = [0.0, 0.0, 1.0][weather]
+	var k := clampf(delta * 0.5, 0.0, 1.0)
+	cloud_now = lerpf(cloud_now, cloud_t, k)
+	storm_now = lerpf(storm_now, storm_t, k)
+	var cloud := cloud_now
+	var storm := storm_now
+	sea_mat.set_shader_parameter("cloud_cover", cloud)
+	sea_mat.set_shader_parameter("storm", storm)
+	sun.rotation_degrees = Vector3(-sun_elev_deg, -30, 0)
+	sun.light_energy = lerpf(1.0, 0.5, cloud) * lerpf(1.0, 0.8, storm) * clampf(sin(deg_to_rad(sun_elev_deg)) * 3.0, 0.15, 1.0)
+	sun.light_color = Color(1.0, 0.78, 0.55).lerp(Color.WHITE, clampf((sun_elev_deg - 3.0) / 30.0, 0.0, 1.0))
+	sea_mat.set_shader_parameter("sun_height", sin(deg_to_rad(sun_elev_deg)))
+	var env := env_res
+	if env and env.sky and env.sky.sky_material is ProceduralSkyMaterial:
+		var sm := env.sky.sky_material as ProceduralSkyMaterial
+		var grey := Color(0.55, 0.58, 0.6)
+		sm.sky_top_color = Color(0.22, 0.42, 0.72).lerp(grey * 0.9, cloud).lerp(grey * 0.7, storm)
+		sm.sky_horizon_color = Color(0.72, 0.80, 0.86).lerp(grey * 1.1, cloud).lerp(grey * 0.85, storm)
+		sm.ground_horizon_color = sm.sky_horizon_color
+		env.ambient_light_energy = lerpf(1.0, 1.3, cloud)   # overcast light comes from the whole sky
 
 
 func _camera() -> void:

@@ -265,6 +265,7 @@ func _update_wake(sim: VesselSim, abs_pos: Vector2, sea_mat: ShaderMaterial, spd
 		_wake_mat.set_shader_parameter(k, sea_mat.get_shader_parameter(k))
 	_wake_mat.set_shader_parameter("now", _clock)
 	_wake_mat.set_shader_parameter("odometer", _odo)
+	_wake_mat.set_shader_parameter("tail_odometer", float(_pts[0].odo) if not _pts.is_empty() else _odo)
 	_wake_mat.set_shader_parameter("stern_half_beam", maxf(stern_half_beam, hull_half_beam * 0.6))
 	_wake_mat.set_shader_parameter("hull_length", hull_stern - hull_bow)
 	_wake_mat.set_shader_parameter("max_age", max_age)

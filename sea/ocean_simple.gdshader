@@ -2,6 +2,7 @@ shader_type spatial;
 // Gerstner sea from the 1805 build (same six waves as Waves.gd), with depth tint, crest foam,
 // and the hull contact effects (no water inside hulls, waterline foam, bow wave, ripples).
 #include "res://sea/water_depth.gdshaderinc"
+#include "res://sea/water_colour.gdshaderinc"
 #include "res://sea/gerstner.gdshaderinc"
 #include "res://sea/hull_contact.gdshaderinc"
 render_mode cull_back, specular_schlick_ggx;
@@ -11,6 +12,7 @@ uniform sampler2D depth_tex : filter_linear, repeat_disable;
 uniform vec2 depth_origin = vec2(0.0);
 uniform float depth_span = 0.0;
 varying float vdepth;
+varying vec2 vuv;      // this water's place in the depth / colour patch
 // Harbour-water palette: less saturated than the original so shallow bays read as
 // green-blue water rather than glowing cyan.
 uniform vec3 deep_col : source_color = vec3(0.03, 0.15, 0.23);
@@ -25,8 +27,10 @@ varying vec2 spos;   // scene xz of this bit of water, for the hull effects
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vdepth = depth_m;
+	vuv = vec2(0.5);
 	if (depth_span > 0.0) {
 		vec2 uv = (w.xz + depth_shift - depth_origin) / depth_span;
+		vuv = clamp(uv, vec2(0.0), vec2(1.0));
 		if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) vdepth = textureLod(depth_tex, uv, 0.0).r * 2000.0;
 	}
 	float amp_k = smoothstep(0.0, 8.0, vdepth);
@@ -51,7 +55,9 @@ void fragment() {
 	float n1 = sea_noise(xz * 0.35 + vec2(wave_time * 0.3, 0.0));
 	float n2 = sea_noise(xz * 1.3 - vec2(0.0, wave_time * 0.5));
 	vec3 nw = wnorm + vec3(n1 - 0.5, 0.0, n2 - 0.5) * 0.14 * near;
-	vec3 col = bathymetry_tone(vdepth, sand_col, shallow_col, mid_col, deep_col);
+	float glow = 0.0;
+	vec3 col = water_colour_on ? water_colour(texture(water_colour_tex, vuv), vdepth, sand_col, glow)
+		: bathymetry_tone(vdepth, sand_col, shallow_col, mid_col, deep_col);
 	float shore = (1.0 - smoothstep(0.2, 2.5, vdepth)) * smoothstep(0.0, 0.6, n2 + 0.3 * sin(wave_time * 1.3 + vdepth * 3.0));
 	col *= 1.0 + clamp(crest * 0.12, -0.15, 0.25);
 	float foam = clamp(smoothstep(0.85, 1.1, crest * 0.45 + n1 * 0.5) * 0.6 + shore * 0.6, 0.0, 1.0);
@@ -115,4 +121,5 @@ void fragment() {
 	ALBEDO = mix(col, vec3(0.92, 0.95, 0.95), foam);
 	ROUGHNESS = mix(mix(0.07, 0.22, smoothstep(60.0, 900.0, dist)), 0.75, foam);
 	SPECULAR = mix(0.45, 0.2, foam);
+	EMISSION = col * glow * 0.2 * (1.0 - foam);   // light back up from a bright, clear-water bottom
 }
