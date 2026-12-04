@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Keys: W/S telegraph, A/D rudder, Q/E bow thruster, Z autopilot hold, 1-6 change ship,
 ## T cycle time compression (1x, 10x, 100x, 1000x; the sea and ship motion stay at 1x),
-## C change camera.
+## C change camera, F cycle water effects quality (low, medium, high).
 
 const SHIP_IDS := ["rib", "pilot", "tug", "ferry", "coaster", "feeder"]
 const M_PER_DEG_LAT := 110540.0
@@ -42,6 +42,7 @@ var rudder_deg := 0.0
 var thruster := 0.0
 var time_scale_i := 0
 var hud: Label
+var waterline: Waterline
 const TIME_SCALES := [1, 10, 100, 1000]
 
 
@@ -51,6 +52,8 @@ func _ready() -> void:
 	origin_ll = Vector2(start_lon, start_lat)
 	_environment()
 	_sea()
+	waterline = Waterline.new()
+	add_child(waterline)
 	terrain = MeshInstance3D.new()
 	add_child(terrain)
 	cam = Camera3D.new()
@@ -88,6 +91,7 @@ func spawn(id: String) -> void:
 		ship_node.queue_free()
 	ship_node = load_ship_model(id, specs)
 	add_child(ship_node)
+	waterline.attach(ship_node, sim)
 	telegraph = 0.0
 	rudder_deg = 0.0
 	_rebuild_terrain(true)
@@ -224,11 +228,7 @@ func _environment() -> void:
 
 func _sea() -> void:
 	sea = MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(6000, 6000)
-	pm.subdivide_width = 300
-	pm.subdivide_depth = 300
-	sea.mesh = pm
+	sea.mesh = Waterline.sea_mesh()   # rings centred on the ship: fine at the hull, coarse far off
 	sea_mat = ShaderMaterial.new()
 	sea_mat.shader = load("res://sea/ocean_simple.gdshader")
 	sea_mat.set_shader_parameter("wave_a", Waves.shader_a(sea_state))
@@ -262,6 +262,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				sim.autopilot_heading = sim.heading
 			KEY_T: time_scale_i = (time_scale_i + 1) % TIME_SCALES.size()
 			KEY_C: cam_mode = (cam_mode + 1) % 3
+			KEY_F: waterline.quality = (waterline.quality + 1) % 3
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
 				spawn(SHIP_IDS[event.keycode - KEY_1])
 
@@ -300,6 +301,7 @@ func _process(_delta: float) -> void:
 	var abs_pos := sim.pos + sim.wave_offset
 	sea_mat.set_shader_parameter("wave_shift", Vector2(abs_pos.x, -abs_pos.y))
 	sea_mat.set_shader_parameter("depth_shift", Vector2(sim.pos.x, -sim.pos.y))
+	waterline.update(sim, abs_pos, sea_mat, _delta)
 	_camera()
 	var ll := ll_of_local(sim.pos)
 	hud.text = "%s   %.1f kn   heading %03d   telegraph %+d%%   rudder %+.0f   depth %.1f m   under keel %.1f m%s\n%.4f%s %.4f%s   time x%d%s%s" % [
