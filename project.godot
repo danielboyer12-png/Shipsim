@@ -9,3 +9,7 @@ config/features=PackedStringArray("4.7", "Mobile")
 
 renderer/rendering_method="mobile"
 textures/vram_compression/import_etc2_astc=true
+
+[display]
+
+window/handheld/orientation=4

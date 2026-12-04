@@ -2,6 +2,7 @@ extends Node3D
 ## Drivable sea trial: one ship on the recovered Gerstner sea, over real seabed and coast
 ## from the bundled world data. Floating origin keeps Godot's 32-bit positions precise.
 ##
+## Touch: see game/touch_controls.gd (wheel, throttle, bow thruster, azimuth dials).
 ## Keys: W/S telegraph, A/D rudder, Q/E bow thruster, Z autopilot hold, 1-6 change ship,
 ## T cycle time compression (1x, 10x, 100x, 1000x; the sea and ship motion stay at 1x),
 ## C change camera, F cycle water effects quality (low, medium, high), K cycle weather
@@ -41,6 +42,9 @@ var cam_mode := 0
 var telegraph := 0.0
 var rudder_deg := 0.0
 var thruster := 0.0
+var pod_dir: Array = []       # per azimuth pod: direction it pushes the ship (deg, 0 ahead)
+var pod_power: Array = []     # per azimuth pod: lever -1..1 (minus = pushes the opposite way)
+var touch: TouchControls
 var time_scale_i := 0
 var hud: Label
 var waterline: Waterline
@@ -78,8 +82,19 @@ func _ready() -> void:
 	hud.add_theme_constant_override("outline_size", 6)
 	var layer := CanvasLayer.new()
 	layer.add_child(hud)
+	touch = TouchControls.new()
+	touch.trial = self
+	touch.camera_pressed.connect(func(): cam_mode = (cam_mode + 1) % 3)
+	touch.ship_pressed.connect(_next_ship)
+	touch.time_pressed.connect(func(): time_scale_i = (time_scale_i + 1) % TIME_SCALES.size())
+	layer.add_child(touch)
 	add_child(layer)
 	spawn(ship_id)
+
+
+func _next_ship() -> void:
+	var ids: Array = specs.keys()
+	spawn(ids[(ids.find(ship_id) + 1) % ids.size()])
 
 
 func spawn(id: String) -> void:
@@ -104,6 +119,11 @@ func spawn(id: String) -> void:
 	waterline.attach(ship_node, sim)
 	telegraph = 0.0
 	rudder_deg = 0.0
+	thruster = 0.0
+	pod_dir.clear()
+	pod_power.clear()
+	if touch:
+		touch.build()
 	_rebuild_terrain(true)
 
 
@@ -280,11 +300,11 @@ func _sea() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
 		match event.keycode:
-			KEY_W: telegraph = minf(telegraph + 0.25, 1.0)
-			KEY_S: telegraph = maxf(telegraph - 0.25, -1.0)
-			KEY_A: rudder_deg = maxf(rudder_deg - 5.0, -35.0)
-			KEY_D: rudder_deg = minf(rudder_deg + 5.0, 35.0)
-			KEY_X: rudder_deg = 0.0
+			KEY_W: telegraph = minf(telegraph + 0.25, 1.0); _keys_to_pods()
+			KEY_S: telegraph = maxf(telegraph - 0.25, -1.0); _keys_to_pods()
+			KEY_A: rudder_deg = maxf(rudder_deg - 5.0, -35.0); _keys_to_pods()
+			KEY_D: rudder_deg = minf(rudder_deg + 5.0, 35.0); _keys_to_pods()
+			KEY_X: rudder_deg = 0.0; _keys_to_pods()
 			KEY_Q: thruster = maxf(thruster - 0.5, -1.0)
 			KEY_E: thruster = minf(thruster + 0.5, 1.0)
 			KEY_Z:
@@ -307,10 +327,18 @@ func apply_controls() -> void:
 	var n := 0
 	for q in sim.propulsors:
 		if q.kind == VesselSim.Kind.AZIMUTH:
-			# ASD tug on the simple controls: pods follow the telegraph and the wheel
-			var back := telegraph < 0.0
-			sim.set_azimuth(n, absf(telegraph), (180.0 if back else 0.0) - rudder_deg)
+			# the lever sets thrust; a lever below stop turns the push round to the opposite way
+			var p: float = pod_power[n] if n < pod_power.size() and pod_power[n] != null else 0.0
+			var d: float = pod_dir[n] if n < pod_dir.size() and pod_dir[n] != null else 0.0
+			sim.set_azimuth(n, absf(p), d + (180.0 if p < 0.0 else 0.0))
 			n += 1
+
+
+## Keyboard on azimuth ships: W/S drive both pod levers, A/D swing both pods like a rudder.
+func _keys_to_pods() -> void:
+	for i in pod_power.size():
+		pod_power[i] = telegraph
+		pod_dir[i] = -rudder_deg
 
 
 func _physics_process(delta: float) -> void:
@@ -336,6 +364,7 @@ func _process(_delta: float) -> void:
 	waterline.update(sim, abs_pos, sea_mat, _delta)
 	_weather_and_light(_delta)
 	_camera()
+	touch.refresh()
 	var ll := ll_of_local(sim.pos)
 	hud.text = "%s   %.1f kn   heading %03d   telegraph %+d%%   rudder %+.0f   depth %.1f m   under keel %.1f m%s\n%.4f%s %.4f%s   time x%d%s%s" % [
 		sim.display_name, sim.speed_knots(), int(rad_to_deg(sim.heading)), int(telegraph * 100), rad_to_deg(sim.rudder),
