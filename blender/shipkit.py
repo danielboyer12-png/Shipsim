@@ -283,3 +283,68 @@ def container(p, M, c, size, m):
     # door end bars
     x, y, z = c
     p.box((x, y - size[1] / 2 - 0.01, z), (size[0] * 0.9, 0.02, size[2] * 0.92), M["steel"])
+
+
+def azimuth(p, M, x, y, zc, zt, R, ducted=True, pod=False, side=1, m="anti"):
+    """Azimuth drive (ducted) or pod under the hull. zt = hull bottom above it; prop faces aft."""
+    L = R * 1.6 if pod else R * 0.9
+    p.box((x, y + 0.2 * R, (zt + zc) / 2 + 0.2 * R), (0.3 * R, 1.1 * R, zt - zc + 0.4 * R), M[m], bevel=0.1 * R)
+    p.cyl((x, y + L / 2, zc), (x, y - L / 2, zc), 0.34 * R, M[m], seg=18)
+    p.cyl((x, y + L / 2, zc), (x, y + L / 2 + 0.35 * R, zc), 0.34 * R, M[m], seg=18, r2=0.04 * R)
+    if pod:  # pulling propeller ahead of the pod (faces forward)
+        p.cyl((x, y - L / 2, zc), (x, y - L / 2 - 0.3 * R, zc), 0.34 * R, M[m], seg=18, r2=0.06 * R)
+        propeller(p, M, (x, y + L / 2 + 0.25 * R, zc), R, blades=4, side=side)
+        p.box((x, y - L / 2 - 0.1 * R, zc - 0.55 * R), (0.12 * R, 0.6 * R, 0.6 * R), M[m])  # fin
+        return
+    yp = y - L / 2 - 0.1 * R
+    propeller(p, M, (x, yp, zc), R * 0.92, blades=4, side=side)
+    if ducted:
+        yn0, yn1 = yp + 0.45 * R, yp - 0.45 * R
+        p.cyl((x, yn0, zc), (x, yn1, zc), R * 1.2, M[m], seg=36, cap=False, r2=R * 1.11)
+        p.cyl((x, yn1, zc), (x, yn0, zc), R * 0.98, M[m], seg=36, cap=False, r2=R * 1.04)
+        p.torus((x, yn0, zc), R * 1.13, R * 0.08, M[m], axis="y", seg=36, rseg=6)
+        p.torus((x, yn1, zc), R * 1.05, R * 0.06, M[m], axis="y", seg=36, rseg=6)
+
+
+def monitor(p, M, x, y, z, yaw=0.0, elev=0.35, s=1.0, m="winch"):
+    """Fire monitor: pedestal, swivel and nozzle barrel."""
+    p.cyl((x, y, z), (x, y, z + 0.5 * s), 0.12 * s, M[m], seg=10)
+    p.sphere((x, y, z + 0.55 * s), 0.17 * s, M[m], seg=10)
+    d = Vector((math.sin(yaw) * math.cos(elev), math.cos(yaw) * math.cos(elev), math.sin(elev)))
+    a = Vector((x, y, z + 0.55 * s))
+    p.cyl(a, a + d * 0.9 * s, 0.09 * s, M[m], seg=10, r2=0.06 * s)
+    p.cyl(a + d * 0.9 * s, a + d * 1.05 * s, 0.07 * s, M["chrome"], seg=10)
+
+
+def yprof(y0, y1, hw, nose, aft_r=0.0, n=10):
+    """Plan-view outline (CCW from above): straight sides, curved nose, rounded or square stern."""
+    pts = []
+    ys0 = y0 + aft_r
+    ys1 = y1 - nose
+    for k in range(n + 1):  # starboard side, aft to fwd
+        pts.append((hw, ys0 + (ys1 - ys0) * k / n))
+    for k in range(1, 2 * n):  # nose
+        a = math.pi * k / (2 * n)
+        pts.append((hw * math.cos(a), ys1 + nose * math.sin(a) ** 0.7))
+    for k in range(n + 1):  # port side, fwd to aft
+        pts.append((-hw, ys1 + (ys0 - ys1) * k / n))
+    for k in range(1, 2 * n):  # stern
+        a = math.pi + math.pi * k / (2 * n)
+        if aft_r > 0:
+            pts.append((hw * math.cos(a), ys0 + aft_r * math.sin(a)))
+        else:
+            pts.append((-hw + 2 * hw * k / (2 * n), y0))
+    return pts
+
+
+def tier(p, rings, m, cap_top=True, cap_bot=False):
+    """Loft between plan outlines: rings = [(z, prof), ...] from bottom up, equal point counts."""
+    rows = [[Vector((x, y, z)) for x, y in prof] for z, prof in rings]
+    vs, fs = p.grid(rows, m, close_v=True, flip=True)
+    mi = p.mi(m)
+    for ring, ok, rev in ((vs[-1], cap_top, False), (vs[0], cap_bot, True)):
+        if ok:
+            f = p.bm.faces.new(list(reversed(ring)) if rev else ring)
+            f.material_index = mi
+            p._uv(f)
+    return vs

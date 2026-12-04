@@ -13,7 +13,11 @@ const TERRAIN_SPAN := 24000.0
 const REBASE_M := 4000.0
 ## Eye position on each bridge: (metres forward of midships, metres above the waterline).
 const BRIDGE_EYE := {"rib": Vector2(-0.2, 2.0), "pilot": Vector2(2.0, 3.3), "tug": Vector2(4.6, 6.6),
-	"ferry": Vector2(40.0, 19.85), "coaster": Vector2(-27.6, 11.95), "feeder": Vector2(-55.6, 21.7)}
+	"ferry": Vector2(40.0, 19.85), "coaster": Vector2(-27.6, 11.95), "feeder": Vector2(-55.6, 21.7),
+	"sportfish": Vector2(1.4, 4.7), "sailyacht": Vector2(-3.5, 2.7), "watertaxi": Vector2(4.75, 2.35),
+	"trawler": Vector2(6.5, 5.2), "ctv": Vector2(5.6, 6.15), "fireboat": Vector2(7.1, 6.05),
+	"superyacht": Vector2(11.0, 7.65), "osv": Vector2(26.1, 12.5), "tanker": Vector2(-65.7, 22.45),
+	"bulker": Vector2(-71.7, 21.95), "cruise": Vector2(92.0, 27.5), "ulcv": Vector2(68.6, 53.6)}
 
 @export var ship_id := "tug"
 @export var start_lon := -76.835   # Kingston Harbour, Jamaica

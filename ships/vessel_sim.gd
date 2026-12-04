@@ -199,8 +199,9 @@ func _derive_hull() -> void:
 	var bt := beam / draft
 	var bl := beam / length
 	var tl := draft / length
-	var yv_dot := -k * (1.0 + 0.16 * cb * bt - 5.1 * bl * bl)
-	var nr_dot := -k * (1.0 / 12.0 + 0.017 * cb * bt - 0.33 * bl)
+	var yv_dot := -k * maxf(1.0 + 0.16 * cb * bt - 5.1 * bl * bl, 0.1)
+	# deep-keeled short hulls push the Clarke fit negative; added inertia can never be negative
+	var nr_dot := -k * maxf(1.0 / 12.0 + 0.017 * cb * bt - 0.33 * bl, 0.01)
 	var yv_n := -k * (1.0 + 0.40 * cb * bt)
 	var yr_n := -k * (-0.5 + 2.2 * bl - 0.08 * bt)
 	var nv_n := -k * (0.5 + 2.4 * tl)
