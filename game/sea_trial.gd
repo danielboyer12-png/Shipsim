@@ -12,8 +12,8 @@ const TERRAIN_CELLS := 128
 const TERRAIN_SPAN := 24000.0
 const REBASE_M := 4000.0
 ## Eye position on each bridge: (metres forward of midships, metres above the waterline).
-const BRIDGE_EYE := {"rib": Vector2(-1.3, 2.7), "pilot": Vector2(3.8, 3.6), "tug": Vector2(4.6, 6.6),
-	"ferry": Vector2(35.7, 22.6), "coaster": Vector2(-27.0, 11.4), "feeder": Vector2(-47.5, 20.9)}
+const BRIDGE_EYE := {"rib": Vector2(-0.2, 2.0), "pilot": Vector2(2.0, 3.3), "tug": Vector2(4.6, 6.6),
+	"ferry": Vector2(40.0, 19.85), "coaster": Vector2(-27.6, 11.95), "feeder": Vector2(-55.6, 21.7)}
 
 @export var ship_id := "tug"
 @export var start_lon := -76.835   # Kingston Harbour, Jamaica
@@ -315,7 +315,10 @@ func _camera() -> void:
 			cam.look_at_from_position(p, fwd * L * 0.2 + Vector3.UP * L * 0.03)
 		1:
 			var e: Vector2 = BRIDGE_EYE.get(sim.id, Vector2(0.0, 5.0))
-			var bridge := fwd * e.x + Vector3.UP * e.y
-			cam.look_at_from_position(bridge, bridge + fwd * 200.0 + Vector3.DOWN * e.y * 0.6)
+			# eye rides the hull, so heave, pitch and roll move the view with the ship
+			var t := ship_node.global_transform
+			var bridge := t * Vector3(0.0, e.y, -e.x)
+			var look := t.basis * Vector3(0.0, -e.y * 0.6, -200.0)
+			cam.look_at_from_position(bridge, bridge + look, t.basis.y)
 		2:
 			cam.look_at_from_position(Vector3.UP * (L * 4.0 + 60.0) - fwd * (L * 1.5 + 10.0), fwd * L * 0.5)

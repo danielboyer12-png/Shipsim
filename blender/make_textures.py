@@ -106,3 +106,29 @@ Image.fromarray(normal_from_height(pl * 0.4 + grip * 0.5, 2.5)).save(f'{OUT}/dec
 ribs = (np.sin(np.arange(N) / N * 2 * np.pi * 32) * 0.5 + 0.5)[None, :] * np.ones((N, 1))
 Image.fromarray(normal_from_height(ribs * 0.5 + fine * 0.2, 3.0)).save(f'{OUT}/rubber_normal.png', optimize=True)
 print('textures written to', OUT)
+
+# ---- containers: corrugated side panels, 6 m per tile, ~22 corrugations
+corr = (np.abs(np.sin(np.arange(N) / N * np.pi * 22)) ** 0.6)[None, :] * np.ones((N, 1))
+frame = np.ones((N, N))
+for x in (0, N // 2):  # 40 ft box ends every 6 m tile roughly (corner posts)
+    frame[:, max(0, x - 6):x + 6] = 0.3
+frame[:18, :] = 0.3; frame[-18:, :] = 0.3
+cont_h = corr * frame
+Image.fromarray(normal_from_height(cont_h * 0.6 + fine * 0.1, 4.0)).save(f'{OUT}/container_normal.png', optimize=True)
+def cont(color, rust_amt=0.15):
+    c = np.array(color)[None, None, :] * np.ones((N, N, 1))
+    c *= (1 - 0.16 * (grime[..., None] - 0.5) * 2)
+    c *= (0.82 + 0.18 * corr[..., None])
+    c *= (0.85 + 0.15 * frame[..., None])
+    a = (rust_light * rust_amt)[..., None]
+    return c * (1 - a) + np.array([0.33, 0.17, 0.08]) * a
+for k, col in {'cont_red': [0.55, 0.1, 0.07], 'cont_blue': [0.07, 0.2, 0.45], 'cont_green': [0.1, 0.35, 0.18],
+               'cont_grey': [0.45, 0.46, 0.46], 'cont_white': [0.82, 0.82, 0.78], 'cont_orange': [0.85, 0.38, 0.06],
+               'cont_teal': [0.05, 0.38, 0.42], 'cont_brown': [0.4, 0.22, 0.12]}.items():
+    save_rgb(k, cont(col))
+save_rgb('hull_white', paint([0.88, 0.88, 0.86], 0.18, 0.08))
+save_rgb('hull_grey', paint([0.5, 0.52, 0.54], 0.1, 0.1))
+save_rgb('hull_blue', paint([0.05, 0.16, 0.38], 0.25))
+save_rgb('hatch_grey', paint([0.3, 0.32, 0.34], 0.3, 0.2, chips=0.03))
+save_rgb('tube_orange', np.clip(paint([0.95, 0.42, 0.08], 0.0, 0.06) / (0.85 + 0.15 * pl[..., None]), 0, 1))
+print('extra textures written')

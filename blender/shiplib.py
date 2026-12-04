@@ -87,6 +87,7 @@ def std_materials(hull="hull_navy", house="house_white", funnel="funnel_yellow",
         "white_light": mat("nav_white", color=(1, 1, 0.9), emit=(1, 1, 0.85)),
         "rope": mat("rope", color=(0.55, 0.5, 0.38), rough=0.95),
         "wire": mat("wire", color=(0.25, 0.25, 0.25), rough=0.4, metal=0.8),
+        "console": mat("console", color=(0.32, 0.34, 0.35), rough=0.6),
     }
 
 
@@ -386,3 +387,248 @@ def add_text(part, text, size, m, mapfn, align="CENTER"):
             part._uv(f)
         except ValueError:
             pass
+
+
+# ================================================================ hull lofting
+def clamp(v, a=0.0, b=1.0):
+    return max(a, min(b, v))
+
+
+def smooth(t):
+    t = clamp(t)
+    return t * t * (3 - 2 * t)
+
+
+def stations(y0, y1, n=120, cluster=0.5):
+    """Stations from stern y0 to bow y1, denser at the ends."""
+    out = []
+    for i in range(n):
+        t = i / (n - 1)
+        c = 0.5 - 0.5 * math.cos(math.pi * t)
+        out.append(y0 + (y1 - y0) * (t * (1 - cluster) + c * cluster))
+    return out
+
+
+class DispHull:
+    """Displacement hull: superellipse sections between the keel line and the deck edge.
+
+    y forward, origin midships on the waterline. Fractions are of the half length."""
+
+    def __init__(self, L, B, D, T, sheer_f=1.0, sheer_a=0.3, pm=(-0.25, 0.2), forefoot=0.75,
+                 transom=0.6, transom_z=0.3, run=-0.45, n_mid=7.0, n_bow=2.2, n_stern=2.4,
+                 bow_exp=1.9, stern_exp=2.0, stem_top=1.0):
+        self.L, self.B, self.D, self.T = L, B, D, T
+        self.h = L / 2
+        self.__dict__.update(dict(sheer_f=sheer_f, sheer_a=sheer_a, pm=pm, forefoot=forefoot,
+                                  transom=transom, transom_z=transom_z, run=run, n_mid=n_mid,
+                                  n_bow=n_bow, n_stern=n_stern, bow_exp=bow_exp,
+                                  stern_exp=stern_exp, stem_top=stem_top))
+        self.zd_bow = self.zd(self.h)
+
+    def zd(self, y):
+        f = y / self.h
+        return (self.D - self.T) + self.sheer_f * clamp((f - 0.1) / 0.9) ** 2 \
+            + self.sheer_a * clamp((-f - 0.3) / 0.7) ** 2
+
+    def zbot(self, y):
+        f = y / self.h
+        if f > self.forefoot:
+            s = clamp((f - self.forefoot) / (self.stem_top - self.forefoot), 0, 0.999)
+            return self.zd_bow - (self.zd_bow + self.T) * math.cos(math.asin(s))
+        if f < self.run:
+            s = (self.run - f) / (1 + self.run)
+            return -self.T + (self.T + self.transom_z) * smooth(s) ** 0.8
+        return -self.T
+
+    def bdeck(self, y):
+        f = y / self.h
+        b = self.B / 2
+        if f > self.pm[1]:
+            s = clamp((f - self.pm[1]) / (self.stem_top - self.pm[1]))
+            return max(0.03 * b, b * (1 - s ** self.bow_exp) ** 0.5)
+        if f < self.pm[0]:
+            s = clamp((self.pm[0] - f) / (1 + self.pm[0]))
+            return b * (1 - (1 - self.transom ** 2) * s ** self.stern_exp) ** 0.5
+        return b
+
+    def nexp(self, y):
+        f = y / self.h
+        if f > self.pm[1]:
+            return self.n_mid + (self.n_bow - self.n_mid) * smooth((f - self.pm[1]) / (1 - self.pm[1]))
+        if f < self.pm[0]:
+            return self.n_mid + (self.n_stern - self.n_mid) * smooth((self.pm[0] - f) / (1 + self.pm[0]))
+        return self.n_mid
+
+    def section_pt(self, y, th):
+        b, top, bot, n = self.bdeck(y), self.zd(y), self.zbot(y), self.nexp(y)
+        s, c = abs(math.sin(th)), abs(math.cos(th))
+        return Vector((math.copysign(b * s ** (2 / n), th), y, top - (top - bot) * c ** (2 / n)))
+
+    def section(self, y, K=22):
+        return [self.section_pt(y, math.pi / 2 * k / K) for k in range(-K, K + 1)]
+
+    def hb(self, y, z):
+        b, top, bot, n = self.bdeck(y), self.zd(y), self.zbot(y), self.nexp(y)
+        if z <= bot:
+            return 0.0
+        f = clamp((top - z) / (top - bot))
+        return b * (1 - f ** n) ** (1 / n)
+
+    def edge(self, y):
+        return self.bdeck(y), self.zd(y)
+
+
+def loft(part, ys, section_fn, m, caps=True):
+    rows = [section_fn(y) for y in ys]
+    vs, _ = part.grid(rows, m)
+    if caps:
+        for ring, rev in ((vs[0], False), (vs[-1], True)):
+            try:
+                f = part.bm.faces.new(list(reversed(ring)) if rev else ring)
+                f.material_index = part.mi(m)
+                part._uv(f)
+            except ValueError:
+                pass
+    return vs
+
+
+def paint_zones(part, cuts, zone_fn):
+    """zone_fn(center) -> material; cuts are z heights to split faces at."""
+    idx = {}
+
+    def fn(c):
+        m = zone_fn(c)
+        return part.mi(m)
+    bisect_assign(part.bm, fn, cuts)
+    for f in part.bm.faces:
+        part._uv(f)
+
+
+def deck_surface(part, ys, edge_fn, m, camber=0.15, na=12, inset=0.02, zoff=0.0):
+    rows = []
+    for y in ys:
+        b, z = edge_fn(y)
+        b -= inset
+        rows.append([Vector((b * (2 * j / na - 1), y,
+                             z + zoff + camber * (1 - (2 * j / na - 1) ** 2) * min(1, b / 3)))
+                     for j in range(na + 1)])
+    part.grid(rows, m)
+
+
+def bulwark(part, ys, edge_fn, h_fn, outer, inner, thick=0.18, closed=True, y_range=None,
+            stays=1.5):
+    """Bulwark along the deck edge. h_fn(y) height (0 = none there)."""
+    sel = [y for y in ys if (y_range is None or y_range[0] <= y <= y_range[1])]
+    loop = [Vector((edge_fn(y)[0], y, edge_fn(y)[1])) for y in sel]
+    loop += [Vector((-p.x, p.y, p.z)) for p in reversed(loop)]
+    n = len(loop)
+    orows, irows = [], []
+    for i, p in enumerate(loop):
+        a, b2 = loop[i - 1], loop[(i + 1) % n]
+        tg = b2 - a
+        tg.z = 0
+        tg.normalize()
+        nrm = Vector((tg.y, -tg.x, 0))
+        if nrm.dot(Vector((p.x, p.y * 0.3, 0))) < 0:
+            nrm = -nrm
+        h = h_fn(p.y)
+        ot = p + nrm * 0.03 + Vector((0, 0, h))
+        it = ot - nrm * thick
+        ib = p - nrm * (thick - 0.03) + Vector((0, 0, 0.05))
+        orows.append([p, ot, it])
+        irows.append([it, ib])
+    part.grid(orows, outer, close_u=closed)
+    part.grid(irows, inner, close_u=closed)
+    acc = 0.0
+    for i in range(1, n):
+        acc += (loop[i] - loop[i - 1]).length
+        if stays and acc > stays and abs(loop[i].x) > 0.4:
+            acc = 0.0
+            p = loop[i]
+            h = h_fn(p.y)
+            inward = Vector((-math.copysign(1, p.x), 0, 0))
+            part.box(p + inward * (thick + 0.12) + Vector((0, 0, h * 0.5)),
+                     (0.2, 0.04, h * 0.9), inner)
+
+
+def windows_row(part, pts_fn, m_glass, m_frame, z0, h, w, gap, side_x_fn, y0, y1, side=(-1, 1),
+                depth=0.03):
+    """Rectangular windows on a wall: side_x_fn(y) gives the wall half-breadth."""
+    for s in side:
+        y = y0
+        while y + w <= y1:
+            yc = y + w / 2
+            x = s * (side_x_fn(yc) + depth)
+            part.box((x, yc, z0 + h / 2), (0.02, w, h), m_glass)
+            y += w + gap
+
+
+def ensure_mats(M, extra):
+    for k, v in extra.items():
+        M[k] = v
+    return M
+
+
+class PlaningHull:
+    """Hard-chine deep-V planing hull: keel -> chine (bottom), chine -> deck edge (topsides)."""
+
+    def __init__(self, L, B, D, T, beta_aft=18.0, beta_bow=45.0, chine_frac=0.86, sheer=0.5,
+                 transom_frac=0.9, keel_rise=0.25, kb=7, ks=6):
+        self.L, self.B, self.D, self.T, self.h = L, B, D, T, L / 2
+        self.beta_aft, self.beta_bow = math.radians(beta_aft), math.radians(beta_bow)
+        self.chine_frac, self.sheer, self.transom_frac, self.keel_rise = chine_frac, sheer, transom_frac, keel_rise
+        self.kb, self.ks = kb, ks
+
+    def f(self, y):
+        return y / self.h
+
+    def zd(self, y):
+        return (self.D - self.T) + self.sheer * clamp((self.f(y) + 0.2) / 1.2) ** 2
+
+    def zk(self, y):
+        f = self.f(y)
+        if f > self.keel_rise:
+            s = (f - self.keel_rise) / (1 - self.keel_rise)
+            return -self.T + (self.zd(self.h) + self.T) * s ** 2.0
+        return -self.T * (0.92 + 0.08 * clamp((f + 1) / 1.0))
+
+    def bd(self, y):
+        f = self.f(y)
+        b = self.B / 2
+        if f > 0.05:
+            return max(0.02, b * (1 - ((f - 0.05) / 0.95) ** 1.9) ** 0.5)
+        if f < -0.3:
+            return b * (1 - (1 - self.transom_frac) * ((-0.3 - f) / 0.7) ** 1.5)
+        return b
+
+    def chine(self, y):
+        f = self.f(y)
+        bc = self.bd(y) * (self.chine_frac - 0.25 * clamp((f - 0.2) / 0.8))
+        beta = self.beta_aft + (self.beta_bow - self.beta_aft) * smooth((f + 0.2) / 1.2)
+        zc = min(self.zk(y) + bc * math.tan(beta), self.zd(y) - 0.12)
+        return bc, zc
+
+    def section(self, y):
+        zk, bd, zd = self.zk(y), self.bd(y), self.zd(y)
+        bc, zc = self.chine(y)
+        half = []
+        for i in range(self.kb + 1):
+            t = i / self.kb
+            half.append((bc * t, zk + (zc - zk) * (t ** 1.08)))
+        half.append((bc + 0.04, zc + 0.0))  # spray rail lip
+        for i in range(1, self.ks + 1):
+            t = i / self.ks
+            half.append((bc + 0.04 + (bd - bc - 0.04) * t, zc + (zd - zc) * t))
+        pts = [Vector((-x, y, z)) for x, z in reversed(half[1:])] + [Vector((x, y, z)) for x, z in half]
+        return pts
+
+    def hb(self, y, z):
+        bc, zc = self.chine(y)
+        bd, zd = self.bd(y), self.zd(y)
+        if z >= zc:
+            return bc + (bd - bc) * clamp((z - zc) / max(1e-3, zd - zc))
+        zk = self.zk(y)
+        return bc * clamp((z - zk) / max(1e-3, zc - zk))
+
+    def edge(self, y):
+        return self.bd(y), self.zd(y)
