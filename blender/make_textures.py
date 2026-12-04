@@ -132,3 +132,27 @@ save_rgb('hull_blue', paint([0.05, 0.16, 0.38], 0.25))
 save_rgb('hatch_grey', paint([0.3, 0.32, 0.34], 0.3, 0.2, chips=0.03))
 save_rgb('tube_orange', np.clip(paint([0.95, 0.42, 0.08], 0.0, 0.06) / (0.85 + 0.15 * pl[..., None]), 0, 1))
 print('extra textures written')
+
+# ---- teak deck: planks along u with black caulking seams, 6 m tile, ~42 planks
+pl_n = 42
+v = np.arange(N) / N * pl_n
+seam = (np.abs(v - np.round(v)) < 0.06).astype(float)[:, None] * np.ones((1, N))
+grain = fnoise(beta=1.2, seed=21)
+grain = (grain + 0.5 * np.sin(np.arange(N)[None, :] / N * 2 * np.pi * 90 + grain * 8)) / 1.5
+butt = np.zeros((N, N))
+r_ = np.random.default_rng(3)
+for i in range(pl_n):
+    y0 = int(i * N / pl_n); y1 = int((i + 1) * N / pl_n)
+    x = r_.integers(0, N)
+    butt[y0:y1, x:x + 3] = 1
+    butt[y0:y1, (x + N // 2) % N:(x + N // 2) % N + 3] = 1
+teak = np.array([0.55, 0.38, 0.22])[None, None, :] * (0.8 + 0.25 * grain[..., None])
+teak *= (1 - 0.2 * (grime[..., None] - 0.5))
+dark = np.array([0.05, 0.04, 0.03])
+mask = np.clip(seam + butt, 0, 1)[..., None]
+save_rgb('deck_teak', (teak * (1 - mask) + dark * mask).transpose(1, 0, 2))
+Image.fromarray(normal_from_height((1 - np.clip(seam + butt, 0, 1) * 0.8 + grain * 0.05).T, 2.0)).save(f'{OUT}/teak_normal.png', optimize=True)
+save_rgb('hull_yacht', paint([0.03, 0.05, 0.12], 0.0, 0.03))
+save_rgb('sail_cloth', np.clip(np.array([0.92, 0.91, 0.86])[None, None, :] * (0.95 + 0.05 * fine[..., None]), 0, 1))
+save_rgb('hull_orange_red', paint([0.75, 0.16, 0.06], 0.25))
+print('yacht textures written')

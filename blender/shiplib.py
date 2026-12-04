@@ -88,6 +88,8 @@ def std_materials(hull="hull_navy", house="house_white", funnel="funnel_yellow",
         "rope": mat("rope", color=(0.55, 0.5, 0.38), rough=0.95),
         "wire": mat("wire", color=(0.25, 0.25, 0.25), rough=0.4, metal=0.8),
         "console": mat("console", color=(0.32, 0.34, 0.35), rough=0.6),
+        "gelcoat": mat("gelcoat", color=(0.93, 0.93, 0.92), rough=0.18),
+        "gel_anti": mat("gel_anti", color=(0.06, 0.1, 0.22), rough=0.7),
     }
 
 
@@ -186,13 +188,15 @@ class Part:
         for v in vs:
             v.co = R @ Vector((v.co.x * 2 * sx, v.co.y * 2 * sy, v.co.z * 2 * sz)) + Vector(c)
         fs = list({f for v in vs for f in v.link_faces})
+        mi = self.mi(m)
+        for f in fs:
+            f.material_index = mi
         if bevel > 0:
             edges = list({e for v in vs for e in v.link_edges})
             res = bmesh.ops.bevel(self.bm, geom=edges, offset=bevel, segments=2,
                                   profile=0.5, affect="EDGES")
-            fs = list(set(fs) | set(res["faces"]))
+            fs = list(set(fs) | set(res["faces"]) | {f for v in res["verts"] for f in v.link_faces})
             fs = [f for f in fs if f.is_valid]
-        mi = self.mi(m)
         for f in fs:
             f.material_index = mi
             self._uv(f)
