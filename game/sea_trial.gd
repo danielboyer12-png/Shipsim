@@ -182,7 +182,7 @@ func _rebuild_terrain(force := false) -> void:
 	var step := TERRAIN_SPAN / n
 	var heights := PackedFloat32Array()
 	heights.resize((n + 1) * (n + 1))
-	var img := Image.create(n + 1, n + 1, false, Image.FORMAT_RF)
+	var img := Image.create(n + 1, n + 1, false, Image.FORMAT_RH)
 	for j in n + 1:
 		for i in n + 1:
 			var p := c + Vector2((i - n * 0.5) * step, (n * 0.5 - j) * step)
@@ -198,18 +198,17 @@ func _rebuild_terrain(force := false) -> void:
 	sea_mat.set_shader_parameter("depth_span", TERRAIN_SPAN)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# shared vertices + indices, so generate_normals() smooths the seabed and hills (no facets)
+	for j in n + 1:
+		for i in n + 1:
+			var h := heights[j * (n + 1) + i]
+			st.set_color(_ground_colour(h))
+			st.add_vertex(Vector3((i - n * 0.5) * step, h, (j - n * 0.5) * step))
 	for j in n:
 		for i in n:
-			var quad := [Vector2i(i, j), Vector2i(i + 1, j), Vector2i(i + 1, j + 1), Vector2i(i, j + 1)]
-			var pts: Array[Vector3] = []
-			var cols: Array[Color] = []
-			for q: Vector2i in quad:
-				var h := heights[q.y * (n + 1) + q.x]
-				pts.append(Vector3((q.x - n * 0.5) * step, h, (q.y - n * 0.5) * step))
-				cols.append(_ground_colour(h))
-			for k: int in [0, 1, 2, 0, 2, 3]:
-				st.set_color(cols[k])
-				st.add_vertex(pts[k])
+			var a := j * (n + 1) + i
+			for k: int in [a, a + 1, a + n + 2, a, a + n + 2, a + n + 1]:
+				st.add_index(k)
 	st.generate_normals()
 	var mesh := st.commit()
 	var m := StandardMaterial3D.new()

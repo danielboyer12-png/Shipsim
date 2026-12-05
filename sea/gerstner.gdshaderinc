@@ -22,9 +22,15 @@ vec3 gerstner(vec2 p, float amp_k, out vec2 slope) {
 	return disp;
 }
 
-float sea_hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Sin-free hash (Hoskins). The usual fract(sin(...) * 43758.5) hash falls apart on phone GPUs,
+// whose sin() loses precision for big arguments, and the noise turns into square blocks.
+float sea_hash(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
 float sea_noise(vec2 p) {
-	vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 i = mod(floor(p), 2048.0); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(sea_hash(i), sea_hash(i + vec2(1, 0)), u.x), mix(sea_hash(i + vec2(0, 1)), sea_hash(i + vec2(1, 1)), u.x), u.y);
 }
 #endif

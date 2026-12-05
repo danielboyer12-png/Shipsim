@@ -41,7 +41,7 @@ var _spray_mat: Array[ParticleProcessMaterial] = []
 
 
 func _ready() -> void:
-	_profile_img = Image.create(PROFILE_BINS, MAX_HULLS, false, Image.FORMAT_RGF)
+	_profile_img = Image.create(PROFILE_BINS, MAX_HULLS, false, Image.FORMAT_RGH)
 	_profile_tex = ImageTexture.create_from_image(_profile_img)
 	_wake = MeshInstance3D.new()
 	_wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
