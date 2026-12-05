@@ -38,7 +38,17 @@ var terrain: MeshInstance3D
 var terrain_center := Vector2(INF, INF)
 var depth_tex: ImageTexture
 var cam: Camera3D
-var cam_mode := 0
+var cam_mode := 0            # 0 orbit (drag to swing round, pinch to zoom), 1 bridge (drag to look round)
+var cam_yaw := 0.3           # orbit angle round the ship from astern, rad, + = toward starboard
+var cam_pitch := 0.24        # orbit height angle, rad
+var cam_dist := 40.0
+var fp_yaw := 0.0            # bridge look-round
+var fp_pitch := 0.0
+var cam_fov := 70.0
+var screen := "menu"         # menu, map, select, play (see game/app_ui.gd)
+var ui: AppUI
+var _pts := {}               # touch index -> position, for camera drags and pinch
+var _idle := 0.0             # seconds since the last camera drag (the menus turn slowly when idle)
 var telegraph := 0.0
 var rudder_deg := 0.0
 var thruster := 0.0
@@ -84,12 +94,79 @@ func _ready() -> void:
 	layer.add_child(hud)
 	touch = TouchControls.new()
 	touch.trial = self
-	touch.camera_pressed.connect(func(): cam_mode = (cam_mode + 1) % 3)
-	touch.ship_pressed.connect(_next_ship)
+	touch.camera_pressed.connect(func(): cam_mode = (cam_mode + 1) % 2; fp_yaw = 0.0; fp_pitch = 0.0; cam_fov = 70.0)
+	touch.ship_pressed.connect(func(): set_screen("select"))
+	touch.menu_pressed.connect(func(): set_screen("menu"))
 	touch.time_pressed.connect(func(): time_scale_i = (time_scale_i + 1) % TIME_SCALES.size())
 	layer.add_child(touch)
+	ui = AppUI.new()
+	ui.trial = self
+	layer.add_child(ui)
 	add_child(layer)
 	spawn(ship_id)
+	set_screen(screen)
+
+
+## Switch between the front-end screens and sailing.
+func set_screen(s: String) -> void:
+	screen = s
+	var play := s == "play"
+	touch.visible = play
+	hud.visible = play
+	ui.show_screen(s)
+	if play:
+		cam_mode = 0
+		cam_yaw = 0.3
+		cam_pitch = 0.24
+		cam_dist = _default_dist()
+	else:
+		telegraph = 0.0
+		rudder_deg = 0.0
+		thruster = 0.0
+		for i in pod_power.size():
+			pod_power[i] = 0.0
+			pod_dir[i] = 0.0
+		time_scale_i = 0
+		sim.autopilot = false
+		cam_mode = 0
+		touch.build()
+		showcase_camera()
+
+
+## Camera for the menu and ship select: a three-quarter view that turns slowly.
+func showcase_camera() -> void:
+	cam_yaw = 2.3 if screen == "menu" else 2.0
+	cam_pitch = 0.12 if screen == "menu" else 0.16
+	cam_dist = _default_dist() * (1.25 if screen == "menu" else 1.0)
+	cam_fov = 60.0
+
+
+func _default_dist() -> float:
+	return sim.length * 1.15 + 10.0
+
+
+## Move the voyage to a new place on Earth (from the location map).
+func relocate(lon: float, lat: float) -> void:
+	origin_ll = Vector2(lon, lat)
+	sim.pos = Vector2.ZERO
+	terrain_center = Vector2(INF, INF)
+	spawn(ship_id)
+
+
+## Nearest water to a lon/lat within max_m metres (null when there is none, e.g. far inland).
+func find_water_ll(ll: Vector2, max_m: float):
+	var step := 300.0
+	var m_lon := 111320.0 * maxf(cos(deg_to_rad(ll.y)), 0.05)
+	for ring in int(max_m / step) + 1:
+		var n := maxi(1, ring * 6)
+		for k in n:
+			var a := TAU * k / n
+			var off := Vector2(cos(a), sin(a)) * ring * step
+			var q := ll + Vector2(off.x / m_lon, off.y / M_PER_DEG_LAT)
+			var smp := world.sample(q.x, q.y)
+			if int(smp.z) >= WorldData.CLASS_SEA and smp.y - smp.x >= 3.0:
+				return q
+	return null
 
 
 func _next_ship() -> void:
@@ -125,6 +202,10 @@ func spawn(id: String) -> void:
 	if touch:
 		touch.build()
 	_rebuild_terrain(true)
+	if screen != "play":
+		cam_dist = _default_dist()
+	fp_yaw = 0.0
+	fp_pitch = 0.0
 
 
 ## Blender-built model (ships/models/<id>.glb) when there is one, else the procedural hull.
@@ -296,7 +377,17 @@ func _sea() -> void:
 	add_child(far)
 
 
+## Android back button steps back through the screens.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		match screen:
+			"play", "map": set_screen("menu")
+			"select": set_screen("map")
+			_: get_tree().quit()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	_camera_input(event)
 	if event is InputEventKey and event.pressed:
 		match event.keycode:
 			KEY_W: telegraph = minf(telegraph + 0.25, 1.0); _keys_to_pods()
@@ -310,7 +401,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				sim.autopilot = not sim.autopilot
 				sim.autopilot_heading = sim.heading
 			KEY_T: time_scale_i = (time_scale_i + 1) % TIME_SCALES.size()
-			KEY_C: cam_mode = (cam_mode + 1) % 3
+			KEY_C: cam_mode = (cam_mode + 1) % 2
 			KEY_F: waterline.quality = (waterline.quality + 1) % 3
 			KEY_K: weather = (weather + 1) % 3
 			KEY_L: sun_elev_deg = [40.0, 12.0, 3.0, 65.0][([40.0, 12.0, 3.0, 65.0].find(sun_elev_deg) + 1) % 4]
@@ -353,6 +444,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	_idle += _delta
+	if screen in ["menu", "select"] and _idle > 2.5:
+		cam_yaw = wrapf(cam_yaw + _delta * (0.045 if screen == "menu" else 0.08), -PI, PI)
 	sea_mat.set_shader_parameter("wave_time", sim.time)
 	ship_node.transform = sim.transform_from(sim.pos)
 	var shift := Vector3(-sim.pos.x, 0.0, sim.pos.y)
@@ -365,8 +459,9 @@ func _process(_delta: float) -> void:
 	_camera()
 	touch.refresh()
 	var ll := ll_of_local(sim.pos)
-	hud.text = "%s   %.1f kn   heading %03d   telegraph %+d%%   rudder %+.0f   depth %.1f m   under keel %.1f m%s\n%.4f%s %.4f%s   time x%d%s%s" % [
-		sim.display_name, sim.speed_knots(), int(rad_to_deg(sim.heading)), int(telegraph * 100), rad_to_deg(sim.rudder),
+	hud.add_theme_font_size_override("font_size", int(get_viewport().get_visible_rect().size.y / 38.0))
+	hud.text = "%s\n%.1f kn   HDG %03d°   rudder %+.0f°   depth %.1f m   keel %.1f m%s\n%.4f%s %.4f%s   time x%d%s%s" % [
+		sim.display_name, sim.speed_knots(), int(rad_to_deg(sim.heading)), rad_to_deg(sim.rudder),
 		sim.water_depth, sim.keel_clearance, "   AGROUND" if sim.aground else "",
 		absf(ll.y), "N" if ll.y >= 0 else "S", absf(ll.x), "E" if ll.x >= 0 else "W", TIME_SCALES[time_scale_i],
 		"   autopilot" if sim.autopilot else "", "   bow thruster %+d%%" % int(thruster * 100) if thruster != 0.0 else ""]
@@ -397,20 +492,78 @@ func _weather_and_light(delta: float) -> void:
 		env.ambient_light_energy = lerpf(1.0, 1.3, cloud)   # overcast light comes from the whole sky
 
 
+## One finger on open water swings the camera round (1805 style), two fingers pinch to zoom.
+## Touches that start on a control never get here: the controls mark them handled.
+func _camera_input(event: InputEvent) -> void:
+	if screen == "map":
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_pts[event.index] = event.position
+		else:
+			_pts.erase(event.index)
+		return
+	if event is InputEventScreenDrag:
+		if not _pts.has(event.index):
+			return
+		var prev: Vector2 = _pts[event.index]
+		if _pts.size() >= 2:
+			var other := Vector2.ZERO
+			for k in _pts:
+				if k != event.index:
+					other = _pts[k]
+			var before := prev.distance_to(other)
+			var after: float = (event.position as Vector2).distance_to(other)
+			if before > 1.0 and after > 1.0:
+				_zoom(before / after)
+		else:
+			_orbit((event.position as Vector2) - prev)
+		_pts[event.index] = event.position
+		return
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_orbit(event.relative)
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom(1.0 / 1.12)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom(1.12)
+
+
+func _orbit(rel: Vector2) -> void:
+	_idle = 0.0
+	if cam_mode == 1:
+		fp_yaw = wrapf(fp_yaw - rel.x * 0.005, -PI, PI)
+		fp_pitch = clampf(fp_pitch - rel.y * 0.004, -0.6, 0.6)
+	else:
+		cam_yaw = wrapf(cam_yaw - rel.x * 0.006, -PI, PI)
+		cam_pitch = clampf(cam_pitch + rel.y * 0.004, 0.02, 1.45)
+
+
+func _zoom(k: float) -> void:
+	_idle = 0.0
+	if cam_mode == 1:
+		cam_fov = clampf(cam_fov * k, 25.0, 75.0)
+	else:
+		var L := sim.length
+		cam_dist = clampf(cam_dist * k, L * 0.55 + 5.0, L * 6.0 + 400.0)
+
+
 func _camera() -> void:
 	var L := sim.length
 	var fwd := Vector3(sin(sim.heading), 0, -cos(sim.heading))
-	var right := Vector3(cos(sim.heading), 0, sin(sim.heading))
-	match cam_mode:
-		0:
-			var p := -fwd * (L * 1.1 + 8.0) + Vector3.UP * (L * 0.28 + 3.0) + right * L * 0.35
-			cam.look_at_from_position(p, fwd * L * 0.2 + Vector3.UP * L * 0.03)
-		1:
-			var e: Vector2 = BRIDGE_EYE.get(sim.id, Vector2(0.0, 5.0))
-			# eye rides the hull, so heave, pitch and roll move the view with the ship
-			var t := ship_node.global_transform
-			var bridge := t * Vector3(0.0, e.y, -e.x)
-			var look := t.basis * Vector3(0.0, -e.y * 0.6, -200.0)
-			cam.look_at_from_position(bridge, bridge + look, t.basis.y)
-		2:
-			cam.look_at_from_position(Vector3.UP * (L * 4.0 + 60.0) - fwd * (L * 1.5 + 10.0), fwd * L * 0.5)
+	cam.fov = cam_fov
+	if cam_mode == 1:
+		var e: Vector2 = BRIDGE_EYE.get(sim.id, Vector2(0.0, 5.0))
+		# eye rides the hull, so heave, pitch and roll move the view with the ship
+		var t := ship_node.global_transform
+		var bridge := t * Vector3(0.0, e.y, -e.x)
+		var dir := Basis(Vector3.UP, fp_yaw) * Basis(Vector3.RIGHT, fp_pitch) * Vector3(0.0, -e.y * 0.6 / 200.0, -1.0)
+		cam.look_at_from_position(bridge, bridge + t.basis * dir * 200.0, t.basis.y)
+		return
+	var target := Vector3(ship_node.global_position.x, L * 0.06 + 1.0, ship_node.global_position.z)
+	var horiz := Basis(Vector3.UP, cam_yaw) * -fwd
+	var p := target + horiz * cos(cam_pitch) * cam_dist + Vector3.UP * sin(cam_pitch) * cam_dist
+	p.y = maxf(p.y, 2.0 + sea_state)
+	cam.look_at_from_position(p, target)

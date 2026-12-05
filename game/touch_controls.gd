@@ -17,6 +17,7 @@ extends Control
 signal camera_pressed
 signal ship_pressed
 signal time_pressed
+signal menu_pressed
 
 const WHEEL_TURNS := 1.5          # lock to lock is 2 x 1.5 turns for 35 degrees of rudder
 const DEAD := 0.06                # throttle stop detent
@@ -233,9 +234,14 @@ class TapButton extends Widget:
 	func press(_p: Vector2) -> void:
 		on_tap.call()
 	func draw() -> void:
-		tc.draw_rect(rect, Color(0.95, 0.65, 0.15, 0.85) if lit.call() else Color(0, 0, 0, 0.4))
-		tc.draw_rect(rect, Color(1, 1, 1, 0.6), false, 2.0)
-		tc.text(rect.get_center() + Vector2(0, rect.size.y * 0.13), label, rect.size.y * 0.36)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1.0, 0.62, 0.16, 0.9) if lit.call() else Color(0.04, 0.08, 0.12, 0.6)
+		sb.set_corner_radius_all(int(rect.size.y * 0.5))
+		sb.border_color = Color(1, 1, 1, 0.35)
+		sb.set_border_width_all(2)
+		sb.anti_aliasing = true
+		tc.draw_style_box(sb, rect)
+		tc.text(rect.get_center() + Vector2(0, rect.size.y * 0.13), label, rect.size.y * 0.34)
 
 
 var wheel: Wheel
@@ -342,7 +348,7 @@ func build() -> void:
 	var bw := u * 0.95
 	var bh := u * 0.42
 	var x := vs.x - pad - bw
-	for spec in [["VIEW", "camera_pressed"], ["SHIP", "ship_pressed"], ["TIME", "time_pressed"]]:
+	for spec in [["VIEW", "camera_pressed"], ["SHIP", "ship_pressed"], ["TIME", "time_pressed"], ["MENU", "menu_pressed"]]:
 		var b := TapButton.new()
 		b.label = spec[0]
 		b.rect = Rect2(x, pad * 0.6, bw, bh)
@@ -406,6 +412,8 @@ func refresh() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
 	var idx := -1
 	var pos := Vector2.ZERO
 	var pressed := false
