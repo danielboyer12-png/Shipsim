@@ -227,6 +227,22 @@ class PodDial extends Widget:
 		tc.text(c + Vector2(0, r * 1.32), "%03d°" % int(wrapf(dir_deg, 0.0, 360.0)), r * 0.24)
 
 
+class HornButton extends Widget:
+	func press(_p: Vector2) -> void:
+		tc.trial.audio.set_horn(true)
+		tc.queue_redraw()
+	func release() -> void:
+		tc.trial.audio.set_horn(false)
+		tc.queue_redraw()
+	func draw() -> void:
+		var on: bool = tc.trial.audio._horn_on
+		var c := rect.get_center()
+		var r := rect.size.x * 0.5
+		tc.draw_circle(c, r, Color(1.0, 0.62, 0.16, 0.9) if on else Color(0.04, 0.08, 0.12, 0.6))
+		tc.draw_arc(c, r, 0, TAU, 40, Color(1, 1, 1, 0.35), 2.0, true)
+		tc.text(c + Vector2(0, r * 0.18), "HORN", r * 0.42)
+
+
 class TapButton extends Widget:
 	var label := ""
 	var on_tap: Callable
@@ -344,6 +360,10 @@ func build() -> void:
 		var w := u * 3.0
 		thruster.rect = Rect2(vs.x * 0.5 - w / 2, vs.y - pad - u * 0.55, w, u * 0.55)
 		_add(thruster)
+	# horn: round button under the top buttons, held down to sound
+	var horn := HornButton.new()
+	horn.rect = Rect2(vs.x - pad - u * 0.75, pad * 0.6 + u * 0.55, u * 0.75, u * 0.75)
+	_add(horn)
 	# top-right buttons: camera, ship, time
 	var bw := u * 0.95
 	var bh := u * 0.42

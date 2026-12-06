@@ -174,6 +174,7 @@ func _input(event: InputEvent) -> void:
 			_down_button = -1
 			get_viewport().set_input_as_handled()
 			if b[0].grow(u * 0.3).has_point(pos) and b[2] != "off":
+				trial.audio.tap()
 				b[1].call()
 			return
 		if _down.has(idx):

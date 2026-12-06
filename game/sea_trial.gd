@@ -55,6 +55,11 @@ var thruster := 0.0
 var pod_dir: Array = []       # per azimuth pod: direction it pushes the ship (deg, 0 ahead)
 var pod_power: Array = []     # per azimuth pod: lever -1..1 (minus = pushes the opposite way)
 var touch: TouchControls
+var audio: ShipAudio
+## One glass material per ship. Seen from outside it is dark, reflective and nearly opaque, so every
+## window reads as a window (much of the glass sits on solid superstructure walls); from the bridge
+## it turns clear so the view out is open.
+var glass_mat := StandardMaterial3D.new()
 var time_scale_i := 0
 var hud: Label
 var waterline: Waterline
@@ -82,6 +87,7 @@ func _ready() -> void:
 	add_child(terrain)
 	cam = Camera3D.new()
 	cam.far = 30000.0
+	cam.near = 0.25   # more depth precision on phones: hull names and deck fittings stay put, no flicker
 	add_child(cam)
 	cam.current = true
 	hud = Label.new()
@@ -99,6 +105,9 @@ func _ready() -> void:
 	touch.menu_pressed.connect(func(): set_screen("menu"))
 	touch.time_pressed.connect(func(): time_scale_i = (time_scale_i + 1) % TIME_SCALES.size())
 	layer.add_child(touch)
+	audio = ShipAudio.new()
+	audio.trial = self
+	add_child(audio)
 	ui = AppUI.new()
 	ui.trial = self
 	layer.add_child(ui)
@@ -214,6 +223,9 @@ func spawn(id: String) -> void:
 		ship_node.queue_free()
 	ship_node = load_ship_model(id, specs)
 	add_child(ship_node)
+	_use_ship_glass(ship_node)
+	if audio:
+		audio.ship_changed()
 	waterline.attach(ship_node, sim)
 	telegraph = 0.0
 	rudder_deg = 0.0
@@ -227,6 +239,24 @@ func spawn(id: String) -> void:
 		cam_dist = _default_dist()
 	fp_yaw = 0.0
 	fp_pitch = 0.0
+
+
+func _use_ship_glass(n: Node) -> void:
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	glass_mat.metallic = 0.6
+	glass_mat.roughness = 0.06
+	glass_mat.metallic_specular = 0.8
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m: Mesh = mi.mesh
+		for i in m.get_surface_count():
+			var mat := m.surface_get_material(i)
+			if mat and mat.resource_name.begins_with("glass"):
+				mi.set_surface_override_material(i, glass_mat)
+	_glass_for_view()
+
+
+func _glass_for_view() -> void:
+	glass_mat.albedo_color = Color(0.05, 0.08, 0.1, 0.22) if cam_mode == 1 else Color(0.03, 0.06, 0.08, 0.94)
 
 
 ## Blender-built model (ships/models/<id>.glb) when there is one, else the procedural hull.
@@ -409,6 +439,8 @@ func _notification(what: int) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	_camera_input(event)
+	if event is InputEventKey and not event.pressed and event.keycode == KEY_H:
+		audio.set_horn(false)
 	if event is InputEventKey and event.pressed:
 		match event.keycode:
 			KEY_W: telegraph = minf(telegraph + 0.25, 1.0); _keys_to_pods()
@@ -424,6 +456,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_T: time_scale_i = (time_scale_i + 1) % TIME_SCALES.size()
 			KEY_C: cam_mode = (cam_mode + 1) % 2
 			KEY_F: waterline.quality = (waterline.quality + 1) % 3
+			KEY_H: audio.set_horn(true)
 			KEY_K: weather = (weather + 1) % 3
 			KEY_L: sun_elev_deg = [40.0, 12.0, 3.0, 65.0][([40.0, 12.0, 3.0, 65.0].find(sun_elev_deg) + 1) % 4]
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
@@ -575,6 +608,7 @@ func _camera() -> void:
 	var L := sim.length
 	var fwd := Vector3(sin(sim.heading), 0, -cos(sim.heading))
 	cam.fov = cam_fov
+	_glass_for_view()
 	if cam_mode == 1:
 		var e: Vector2 = BRIDGE_EYE.get(sim.id, Vector2(0.0, 5.0))
 		# eye rides the hull, so heave, pitch and roll move the view with the ship
