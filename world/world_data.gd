@@ -170,3 +170,46 @@ func depth_at(lon: float, lat: float) -> float:
 	if int(s.z) < CLASS_SEA:
 		return 0.0
 	return maxf(0.0, s.y - s.x)
+
+
+## Nearest-cell raster for the chart map: w x h cells starting at (west, north), step degrees
+## per cell. Uses the coastal pack where it has a tile. Returns [heights, classes, surfaces].
+func raster(west: float, north: float, step: float, w: int, h: int, use_coast := true) -> Array:
+	var hs := PackedFloat32Array()
+	var cl := PackedByteArray()
+	var sf := PackedFloat32Array()
+	hs.resize(w * h)
+	cl.resize(w * h)
+	sf.resize(w * h)
+	var last_id := -1
+	var t: Tile = null
+	for j in h:
+		var lat := clampf(north - (j + 0.5) * step, -89.999, 89.999)
+		for i in w:
+			var lon := fposmod(west + (i + 0.5) * step + 180.0, 360.0) - 180.0
+			var pack := base
+			var tag := "b"
+			if use_coast and has_coast:
+				var cx := int(floor((lon - coast.west) * coast.cells_per_deg / coast.ts))
+				var cy := int(floor((coast.north - lat) * coast.cells_per_deg / coast.ts))
+				if coast.has_tile(cx, cy):
+					pack = coast
+					tag = "c"
+			var gx := clampi(int((lon - pack.west) * pack.cells_per_deg), 0, pack.ntx * pack.ts - 1)
+			var gy := clampi(int((pack.north - lat) * pack.cells_per_deg), 0, pack.nty * pack.ts - 1)
+			var tx := gx / pack.ts
+			var ty := gy / pack.ts
+			var k := j * w + i
+			if not pack.has_tile(tx, ty):
+				hs[k] = -4000.0
+				cl[k] = CLASS_SEA
+				continue
+			var tid := (ty * 100000 + tx) * 2 + (1 if tag == "c" else 0)
+			if tid != last_id:
+				t = _tile(pack, "%s%d_%d" % [tag, tx, ty], tx, ty)
+				last_id = tid
+			var c := (gy % pack.ts) * pack.ts + (gx % pack.ts)
+			hs[k] = t.height[c]
+			cl[k] = t.cls[c]
+			sf[k] = t.surface[c]
+	return [hs, cl, sf]

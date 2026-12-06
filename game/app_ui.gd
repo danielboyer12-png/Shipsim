@@ -11,20 +11,21 @@ const PANEL := Color(0.04, 0.08, 0.12, 0.9)
 const TEXT := Color(0.95, 0.97, 1.0)
 const DIM := Color(0.62, 0.70, 0.77)
 
-## Starting ports: name, country, lon, lat (a spot on the water near the harbour).
+## Starting ports: name, country, lon, lat: a spot inside the harbour with at least 8 m of water
+## in the bundled seabed data (checked against world data, 2026-12-06).
 const PORTS := [
-	["Kingston", "Jamaica", -76.835, 17.955], ["Miami", "USA", -80.12, 25.76],
-	["New York", "USA", -74.04, 40.62], ["Halifax", "Canada", -63.55, 44.63],
-	["San Francisco", "USA", -122.45, 37.81], ["Vancouver", "Canada", -123.18, 49.30],
-	["Honolulu", "USA", -157.88, 21.28], ["Panama Canal", "Panama", -79.55, 8.88],
-	["Rio de Janeiro", "Brazil", -43.15, -22.90], ["Cape Town", "South Africa", 18.44, -33.89],
-	["Southampton", "UK", -1.32, 50.80], ["Rotterdam", "Netherlands", 4.05, 51.98],
-	["Gibraltar", "Gibraltar", -5.36, 36.12], ["Marseille", "France", 5.33, 43.30],
-	["Piraeus", "Greece", 23.60, 37.93], ["Istanbul", "Turkey", 29.00, 41.02],
-	["Dubai", "UAE", 55.25, 25.28], ["Mumbai", "India", 72.85, 18.92],
-	["Singapore", "Singapore", 103.85, 1.24], ["Hong Kong", "China", 114.17, 22.29],
-	["Tokyo Bay", "Japan", 139.80, 35.55], ["Sydney", "Australia", 151.26, -33.85],
-	["Auckland", "New Zealand", 174.80, -36.83], ["Oslo", "Norway", 10.70, 59.88],
+	["Kingston", "Jamaica", -76.8, 17.96], ["Miami", "USA", -80.169, 25.7686],
+	["New York", "USA", -74.045, 40.67], ["Halifax", "Canada", -63.565, 44.64],
+	["San Francisco", "USA", -122.4, 37.81], ["Vancouver", "Canada", -123.1, 49.295],
+	["Honolulu", "USA", -157.8731, 21.2946], ["Panama Canal", "Panama", -79.56, 8.9182],
+	["Rio de Janeiro", "Brazil", -43.16, -22.88], ["Cape Town", "South Africa", 18.44, -33.9],
+	["Southampton", "UK", -1.3672, 50.8573], ["Rotterdam", "Netherlands", 4.0387, 51.9853],
+	["Gibraltar", "Gibraltar", -5.38, 36.13], ["Marseille", "France", 5.34, 43.31],
+	["Piraeus", "Greece", 23.62, 37.94], ["Istanbul", "Turkey", 29.01, 41.03],
+	["Dubai", "UAE", 55.272, 25.2736], ["Mumbai", "India", 72.8681, 18.9137],
+	["Singapore", "Singapore", 103.8482, 1.2482], ["Hong Kong", "China", 114.17, 22.29],
+	["Tokyo Bay", "Japan", 139.8022, 35.55], ["Sydney", "Australia", 151.24, -33.8518],
+	["Auckland", "New Zealand", 174.78, -36.84], ["Oslo", "Norway", 10.72, 59.89],
 ]
 
 var trial                        # the sea trial (sea_trial.gd)
@@ -43,12 +44,15 @@ var _styles := {}
 var map_tex: Texture2D
 var map_c := Vector2(-40.0, 25.0)   # map centre, lon/lat
 var map_ppd := 6.0                  # pixels per degree
-var pick := Vector2(-76.835, 17.955)
+var pick := Vector2(-76.80, 17.96)
 var pick_title := "Kingston"
 var pick_sub := "Jamaica"
 var pick_ok := true
 var location_name := "Kingston, Jamaica"
 var _t := 0.0
+var detail := MapDetail.new()
+var toast := ""
+var _toast_t := 0.0
 
 
 func _ready() -> void:
@@ -109,8 +113,18 @@ func _button(r: Rect2, label: String, call: Callable, style: String) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_toast_t -= delta
+	if visible and screen == "map":
+		detail.start()
+		var vs := get_viewport_rect().size
+		var sw := _ll_at(Vector2(0, vs.y))
+		detail.want(Rect2(map_c.x - vs.x * 0.5 / map_ppd, sw.y, vs.x / map_ppd, vs.y / map_ppd), map_ppd)
 	if visible:
 		queue_redraw()
+
+
+func _exit_tree() -> void:
+	detail.stop()
 
 
 # ------------------------------------------------------------- input
@@ -203,7 +217,7 @@ func _min_ppd() -> float:
 
 func _clamp_map() -> void:
 	var vs := get_viewport_rect().size
-	map_ppd = clampf(map_ppd, _min_ppd(), 28.0)   # the map image is 12 px per degree
+	map_ppd = clampf(map_ppd, _min_ppd(), 3000.0)
 	var half := vs.y * 0.5 / map_ppd
 	map_c.y = clampf(map_c.y, -78.0 + half, 85.0 - half) if half < 81.5 else 3.5
 	map_c.x = wrapf(map_c.x, -180.0, 180.0)
@@ -236,16 +250,24 @@ func _tap_map(p: Vector2) -> void:
 		if _screen_of(port[2], port[3]).distance_to(p) < u * 0.4:
 			_set_pick(Vector2(port[2], port[3]), port[0], port[1])
 			return
-	var ll := _ll_at(p)
-	var water = trial.find_water_ll(ll, 15000.0)
-	if water == null:
-		pick = ll
-		pick_title = "Dry land"
-		pick_sub = "Tap a spot on the water"
-		pick_ok = false
-		layout()
+	# only water can be picked: the spot under the finger, or the nearest water within a fingertip
+	var r_deg := u * 0.3 / map_ppd
+	var best = null
+	var best_d := INF
+	for j in range(-4, 5):
+		for i in range(-4, 5):
+			var q := _ll_at(p + Vector2(i, j) * u * 0.3 / 4.0)
+			var smp: Vector3 = trial.world.sample(q.x, q.y)
+			var d := Vector2(i, j).length()
+			if int(smp.z) >= WorldData.CLASS_SEA and smp.y - smp.x >= 1.0 and d < best_d:
+				best_d = d
+				best = q
+	if best == null:
+		toast = "That's land. Tap a spot on the water." if map_ppd > 40.0 else "That's land. Tap the water, or zoom in to pick a spot near the shore."
+		_toast_t = 2.5
 		return
-	_set_pick(water, "Open water", _ll_text(water))
+	var smp2: Vector3 = trial.world.sample(best.x, best.y)
+	_set_pick(best, "Lake" if int(smp2.z) == WorldData.CLASS_LAKE else ("River" if int(smp2.z) == WorldData.CLASS_RIVER else "Open water"), _ll_text(best))
 
 
 func _set_pick(ll: Vector2, title: String, sub: String) -> void:
@@ -261,7 +283,7 @@ func _ll_text(ll: Vector2) -> String:
 
 
 func _choose_location() -> void:
-	location_name = pick_title + (", " + pick_sub if pick_title != "Open water" else "  " + pick_sub)
+	location_name = pick_title + (", " + pick_sub if not pick_title in ["Open water", "Lake", "River"] else "  " + pick_sub)
 	trial.relocate(pick.x, pick.y)
 	trial.set_screen("select")
 
@@ -388,7 +410,19 @@ func _draw_menu() -> void:
 	draw_rect(Rect2(x, y - u * 1.75, u * 0.12, u * 1.25), ACCENT)
 	_text(Vector2(x + u * 0.35, y - u * 0.95), "SHIP SIMULATOR", u * 0.95, TEXT, 0, bold)
 	_text(Vector2(x + u * 0.38, y - u * 0.5), "Modern ships, real seas, anywhere on Earth", u * 0.32, DIM)
-	_text(Vector2(vs.x - pad * 2.0, pad * 2.0 + u * 0.2), "v0.2", u * 0.26, DIM, 2)
+	_text(Vector2(vs.x - pad * 2.0, pad * 2.0 + u * 0.2), "v0.3", u * 0.26, DIM, 2)
+
+
+## Draw a map texture covering span x span degrees from its north-west corner.
+func _draw_geo(tex: Texture2D, west: float, north: float, span: float) -> void:
+	var vs := get_viewport_rect().size
+	var p := _screen_of(west, north)
+	var size := Vector2(span, span) * map_ppd
+	if p.x > vs.x:
+		p.x -= 360.0 * map_ppd
+	if p.x + size.x < 0 or p.x > vs.x or p.y > vs.y or p.y + size.y < 0:
+		return
+	draw_texture_rect(tex, Rect2(p, size), false)
 
 
 func _draw_map() -> void:
@@ -402,6 +436,15 @@ func _draw_map() -> void:
 			var r := Rect2(p0 + Vector2(k * size.x, 0), size)
 			if r.end.x > 0 and r.position.x < vs.x:
 				draw_texture_rect(map_tex, r, false)
+	# sharper 20-degree tiles, then live coastal detail, as the zoom needs them
+	if map_ppd >= 14.0:
+		for key in detail.baked:
+			var xy: PackedStringArray = key.split("_")
+			_draw_geo(detail.baked[key], -180.0 + int(xy[0]) * MapDetail.BAKED_DEG, 90.0 - int(xy[1]) * MapDetail.BAKED_DEG, MapDetail.BAKED_DEG)
+	if map_ppd >= MapDetail.LIVE_FROM_PPD:
+		for k in detail.live:
+			if detail.live[k]:
+				_draw_geo(detail.live[k], detail.coast_west + k.x * detail.coast_span, detail.coast_north - k.y * detail.coast_span, detail.coast_span)
 	# graticule every 30 degrees
 	for lon in range(-180, 180, 30):
 		var x := _screen_of(lon, 0).x
@@ -437,7 +480,14 @@ func _draw_map() -> void:
 	draw_rect(Rect2(card.position + Vector2(u * 0.3, u * 0.35), Vector2(u * 0.08, u * 0.75)), col)
 	_text(card.position + Vector2(u * 0.55, u * 0.78), pick_title, u * 0.45, TEXT, 0, bold)
 	_text(card.position + Vector2(u * 0.57, u * 1.22), pick_sub, u * 0.28, DIM)
-	if pick_ok and pick_title != "Open water":
+	if _toast_t > 0.0:
+		var tw := font.get_string_size(toast, HORIZONTAL_ALIGNMENT_LEFT, -1, int(u * 0.3)).x + u * 0.8
+		var tr := Rect2(vs.x * 0.5 - tw * 0.5, vs.y * 0.5 - u * 0.4, tw, u * 0.8)
+		draw_style_box(_style(Color(0.55, 0.12, 0.10, 0.92 * clampf(_toast_t, 0.0, 1.0)), u * 0.4), tr)
+		_text(tr.get_center() + Vector2(0, u * 0.1), toast, u * 0.3, Color(TEXT, clampf(_toast_t, 0.0, 1.0)), 1, bold)
+	if pick_ok and pick_title in ["Open water", "Lake", "River"]:
+		pass
+	elif pick_ok:
 		_text(card.position + Vector2(u * 0.57, u * 1.58), _ll_text(pick), u * 0.24, DIM)
 
 

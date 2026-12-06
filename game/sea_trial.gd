@@ -22,8 +22,8 @@ const BRIDGE_EYE := {"rib": Vector2(-0.2, 2.0), "pilot": Vector2(2.0, 3.3), "tug
 	"bulker": Vector2(-71.7, 21.95), "cruise": Vector2(92.0, 27.5), "ulcv": Vector2(68.6, 53.6)}
 
 @export var ship_id := "tug"
-@export var start_lon := -76.835   # Kingston Harbour, Jamaica
-@export var start_lat := 17.955
+@export var start_lon := -76.80   # Kingston Harbour, Jamaica
+@export var start_lat := 17.96
 @export var start_heading_deg := 270.0
 @export var sea_state := 0.7
 
@@ -151,6 +151,24 @@ func relocate(lon: float, lat: float) -> void:
 	sim.pos = Vector2.ZERO
 	terrain_center = Vector2(INF, INF)
 	spawn(ship_id)
+	sim.heading = _open_water_heading(sim.pos, sim.nav_draft + 2.0)
+
+
+## Heading with the longest clear run of water (up to 3 km), so a new voyage starts pointing
+## down the harbour, not at the quay.
+func _open_water_heading(at: Vector2, need: float) -> float:
+	var best := 0.0
+	var best_run := -1.0
+	for k in 24:
+		var h := TAU * k / 24.0
+		var d := Vector2(sin(h), cos(h))
+		var run := 0.0
+		while run < 3000.0 and depth_at_local(at.x + d.x * (run + 100.0), at.y + d.y * (run + 100.0)) >= need:
+			run += 100.0
+		if run > best_run:
+			best_run = run
+			best = h
+	return best
 
 
 ## Nearest water to a lon/lat within max_m metres (null when there is none, e.g. far inland).
@@ -187,8 +205,11 @@ func spawn(id: String) -> void:
 	sim.sea_state = sea_state
 	sim.wind = Vector2(-6.0, 2.0)
 	sim.depth_fn = depth_at_local
-	if depth_at_local(sim.pos.x, sim.pos.y) < sim.nav_draft * 1.6 + 4.0:
-		sim.pos = find_deep_water(sim.pos, sim.nav_draft * 1.6 + 4.0)
+	# start where there is the ship's draft plus a couple of metres under the keel: close to the
+	# chosen spot (inside the harbour), not out where the water is deep
+	var need := sim.nav_draft + 2.0
+	if depth_at_local(sim.pos.x, sim.pos.y) < need:
+		sim.pos = find_deep_water(sim.pos, need)
 	if ship_node:
 		ship_node.queue_free()
 	ship_node = load_ship_model(id, specs)
