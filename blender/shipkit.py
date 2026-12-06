@@ -253,10 +253,18 @@ def davit_boat(p, M, x, y, z, L=5.0, s=1):
 
 
 def hull_name(p, H, M, text, size, y, z_below_deck, side_list=(-1, 1), m="white"):
+    """Name on both bows, wrapped onto the hull plating. Kept on the hull: the letters stay below
+    the deck edge (not up on bulwarks or rails) and well above the waterline."""
+    zd = min(H.zd(y + k) for k in (-size * len(text) * 0.4, 0.0, size * len(text) * 0.4))
+    lo = 0.45 + 0.15 * size                 # clear of the waterline and the bow wave
+    hi = zd - 0.25 - 0.1 * size             # under the deck edge
+    if hi - lo < size:
+        size = max(0.25, (hi - lo) * 0.9)
+    base = min(max(H.zd(y) - z_below_deck, lo), hi - size)
     for side in side_list:
         def mp(u, v, side=side):
             yy = y + side * u
-            zz = H.zd(yy) - z_below_deck + v
+            zz = base + v
             return Vector((side * (H.hb(yy, zz) + 0.06), yy, zz))
         S.add_text(p, text, size, M[m], mp)
 
@@ -264,7 +272,7 @@ def hull_name(p, H, M, text, size, y, z_below_deck, side_list=(-1, 1), m="white"
 def stern_name(p, H, M, lines, y_stern, z_top):
     z = z_top
     for text, size in lines:
-        S.add_text(p, text, size, M["white"], lambda u, v, z=z: Vector((u, y_stern - 0.06, z + v)))
+        S.add_text(p, text, size, M["white"], lambda u, v, z=z: Vector((u, y_stern - 0.06, z + v)), inward=(0.0, 1.0, 0.0))
         z -= size * 1.5
 
 

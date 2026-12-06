@@ -57,8 +57,11 @@ def build(out):
         for k in range(12):
             z = 1.5 + k * 0.7
             y = 51.0 + 0.25 * k
-            pts.append((s * (H.hb(y, z) + 0.03), y, z))
-        dk.tube(pts, 0.05, M["black"], seg=4)
+            q, hit = S.snap_to_hull(Vector((s * (H.hb(y, z) + 0.03), y, z)), (-s, 0, 0), reach=1.5, lift=0.02)
+            if hit:
+                pts.append(q)
+        if len(pts) > 1:
+            dk.tube(pts, 0.04, M["black"], seg=4)
         # side shell doors and hull cabin windows
         for y in (-30.0, 20.0):
             dk.box((s * (H.hb(y, 3.0) + 0.03), y, 3.0), (0.06, 3.0, 2.4), M["door"])
@@ -86,6 +89,7 @@ def build(out):
                    closed=True, spacing=1.8)
     # blue band under the top deck windows
     ac.box((0, (decks[1][0] + decks[1][1]) / 2, z0 + 2 * lv - 0.25), (2 * 10.05, decks[1][1] - decks[1][0], 0.4), M["blue"])
+    ac.fit_to_hull(margin=0.15)   # the deck houses follow the hull's taper towards the bow
     zb = z0 + 3 * lv
     ztop = K.wheelhouse(ac, M, 35.5, 41.0, 9.0, zb, h=3.0, wing_hw=B / 2 + 0.4, rake=0.5, mat="house")
     K.mast(ac, M, 0, 37.0, ztop, 6.5, yard=2.0, radars=((-2.2, 1.2, 3.2), (2.2, -0.8, 2.4)))

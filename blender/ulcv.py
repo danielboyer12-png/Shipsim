@@ -61,9 +61,12 @@ def build(out):
     S.deck_surface(dk, fys, fedge, M["deck"], camber=0.2)
     S.bulwark(dk, ys, fedge, lambda y: 1.3, M["hull"], M["house"], y_range=(FC_Y, h), stays=2.0)
     zf = H.zd(FC_Y) + FC_H
-    dk.box((0, FC_Y + 2.0, zf + 2.0), (B - 10.0, 0.4, 4.0), M["house"])  # breakwater
+    bw = S.Part("breakwater")
+    bw.box((0, FC_Y + 2.0, zf + 2.0), (B - 10.0, 0.4, 4.0), M["house"])  # breakwater
     for k in range(13):
-        dk.box((-B / 2 + 6 + k * (B - 12) / 12, FC_Y + 2.7, zf + 1.8), (0.2, 1.4, 3.6), M["house"])
+        bw.box((-B / 2 + 6 + k * (B - 12) / 12, FC_Y + 2.7, zf + 1.8), (0.2, 1.4, 3.6), M["house"])
+    bw.fit_to_hull(margin=0.5, clamp=True)
+    bw.finish(root, smooth_angle=40)
     dk.finish(root, smooth_angle=40)
 
     # ---------------------------------------------------------- bays: hatches, lashing bridges, containers

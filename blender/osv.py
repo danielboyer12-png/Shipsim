@@ -89,6 +89,7 @@ def build(out):
         hw = hw0 - 0.0 * i
         K.block(ac, y0_, y1_, hw, z0 + i * lv - 0.1, z0 + (i + 1) * lv, M["house"], M["glass"],
                 rows=(z0 + i * lv + 1.5,), win=(1.0, 1.0, 1.6), front=True, back=True)
+    ac.fit_to_hull(margin=0.15)   # house front follows the bow's taper
     zb = z0 + 3 * lv
     # bridge: forward-facing wheelhouse plus a full-width aft control station glazed toward the deck
     ztop = K.wheelhouse(ac, M, ya + 1.0, yb - 4.0, hw0 - 0.6, zb, h=3.0, wing_hw=B / 2 + 0.2, rake=0.5)

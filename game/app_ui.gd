@@ -411,7 +411,7 @@ func _draw_menu() -> void:
 	draw_rect(Rect2(x, y - u * 1.75, u * 0.12, u * 1.25), ACCENT)
 	_text(Vector2(x + u * 0.35, y - u * 0.95), "SHIP SIMULATOR", u * 0.95, TEXT, 0, bold)
 	_text(Vector2(x + u * 0.38, y - u * 0.5), "Modern ships, real seas, anywhere on Earth", u * 0.32, DIM)
-	_text(Vector2(vs.x - pad * 2.0, pad * 2.0 + u * 0.2), "v0.3", u * 0.26, DIM, 2)
+	_text(Vector2(vs.x - pad * 2.0, pad * 2.0 + u * 0.2), "v0.4", u * 0.26, DIM, 2)
 
 
 ## Draw a map texture covering span x span degrees from its north-west corner.

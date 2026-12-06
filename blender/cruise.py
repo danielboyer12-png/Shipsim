@@ -75,6 +75,7 @@ def build(out):
     # decks 15-17: pool and sports decks block, narrower
     zd_ = block(ss, M, zc, 2, -96.0, 58.0, 15.5, 24.0, rake=1.5)
     zs = block(ss, M, zd_, 1, -60.0, 42.0, 11.0, 18.0)
+    ss.fit_to_hull(margin=0.1, step=3.0)
     ss.finish(root, smooth_angle=30)
 
     # ---------------------------------------------------------- balconies, bridge, lifeboats

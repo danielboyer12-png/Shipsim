@@ -46,8 +46,11 @@ def build(out):
     dk.face(list(reversed(ramp)), M["steel"])
     for s in (-1, 1):
         dk.box((s * 1.3, -h + 1.2, za - 0.1), (0.15, 2.6, 0.6), M["hull"])
-    # whaleback forecastle shelter
-    dk.box((0, 10.0, H.zd(10) + 0.9), (5.4, 4.0, 1.8), M["house"], bevel=0.3)
+    # whaleback forecastle shelter, narrowed to the bow's taper
+    wb = S.Part("shelter")
+    wb.box((0, 10.0, H.zd(10) + 0.9), (5.4, 4.0, 1.8), M["house"], bevel=0.3)
+    wb.fit_to_hull(margin=0.2, step=0.5)
+    wb.finish(root, smooth_angle=35)
     # deckhouse and elevated wheelhouse forward
     zd = H.zd(4)
     K.block(dk, 1.0, 8.0, 3.0, zd - 0.1, zd + 2.4, M["house"], M["glass"], rows=(zd + 1.4,), win=(0.6, 0.6, 1.2), front=False, back=True)

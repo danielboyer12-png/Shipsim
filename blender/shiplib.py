@@ -160,6 +160,61 @@ class Part:
     def merge(self, dist=1e-4):
         bmesh.ops.remove_doubles(self.bm, verts=self.bm.verts, dist=dist)
 
+    def fit_to_hull(self, margin=0.1, step=1.5, zmin=-1e9, clamp=False):
+        """Narrows this part wherever it would hang out past the hull's sides (a house front over a
+        tapering bow, say). The part is sliced across every `step` metres where it is too wide, then
+        each slice is scaled in x to sit `margin` inside the hull's widest point there, so walls follow
+        the hull's taper and windows and rails keep their places on them. Vertices below zmin are
+        left alone. clamp=True instead pulls in only the vertices that stick out (for deck fittings
+        such as a breakwater, so the bulwarks beside them keep their shape). Call after the hull
+        part is finished."""
+        lim = hull_halfbreadth()
+        if lim is None:
+            return
+        vs = [v for v in self.bm.verts if v.co.z >= zmin]
+        if not vs:
+            return
+        y0 = min(v.co.y for v in vs)
+        y1 = max(v.co.y for v in vs)
+
+        def width_at(y):
+            return max((abs(v.co.x) for v in self.bm.verts if v.co.z >= zmin and abs(v.co.y - y) < step * 0.5),
+                       default=0.0)
+        y = y0
+        cuts = []
+        while y <= y1:
+            if width_at(y) > lim(y) - margin + 1e-3:
+                cuts.append(y)
+            y += step * 0.5
+        if not cuts:
+            return
+        lo, hi = max(y0, cuts[0] - step), min(y1, cuts[-1] + step)
+        yy = lo
+        while yy < hi:
+            geom = list(self.bm.verts) + list(self.bm.edges) + list(self.bm.faces)
+            bmesh.ops.bisect_plane(self.bm, geom=geom, plane_co=(0, yy, 0), plane_no=(0, 1, 0))
+            yy += step
+        # widest point of the part per slice, then the scale that brings it inside the hull
+        bins = {}
+        for v in self.bm.verts:
+            if v.co.z >= zmin:
+                k = round(v.co.y / 0.05)
+                bins[k] = max(bins.get(k, 0.0), abs(v.co.x))
+        for v in self.bm.verts:
+            if v.co.z < zmin:
+                continue
+            if clamp:
+                room = max(lim(v.co.y) - margin, 0.05)
+                if abs(v.co.x) > room:
+                    v.co.x = math.copysign(room, v.co.x)
+                continue
+            # this vertex's slice width: the widest vertex within a short span either side
+            k = round(v.co.y / 0.05)
+            w = max((bins[q] for q in range(k - 2, k + 3) if q in bins), default=abs(v.co.x))
+            room = lim(v.co.y) - margin
+            if w > room and w > 1e-3:
+                v.co.x *= max(room, 0.05) / w
+
     def finish(self, parent=None, smooth_angle=35.0, merge=True, recalc=True):
         if merge:
             self.merge()
@@ -181,6 +236,8 @@ class Part:
 
     # ---------------- primitives (all appended into this part)
     def box(self, c, size, m, rot_z=0.0, bevel=0.0):
+        if WINDOW_FRAMES and rot_z == 0.0 and getattr(m, "name", "") == "glass":
+            self._window_frame(c, size)
         sx, sy, sz = size[0] / 2, size[1] / 2, size[2] / 2
         geom = bmesh.ops.create_cube(self.bm, size=1.0)
         vs = geom["verts"]
@@ -201,6 +258,36 @@ class Part:
             f.material_index = mi
             self._uv(f)
         return fs
+
+    def _window_frame(self, c, size):
+        """A dark frame round a thin glass pane (a window), standing a little proud of the wall,
+        so windows read as framed openings rather than flat dark stickers."""
+        thin = min(range(3), key=lambda i: size[i])
+        u, v = [i for i in range(3) if i != thin]
+        if size[thin] > 0.1 or size[u] < 0.3 or size[v] < 0.3:
+            return
+        t = min(max(0.05 * min(size[u], size[v]) + 0.03, 0.05), 0.11)
+        depth = size[thin] + 0.05
+        fm = mat("win_frame", color=(0.13, 0.14, 0.15), rough=0.45, metal=0.3)
+        for axis, other in ((u, v), (v, u)):
+            for sgn in (-1, 1):
+                cc = list(c)
+                cc[other] += sgn * size[other] / 2
+                sz = [0.0, 0.0, 0.0]
+                sz[thin] = depth
+                sz[axis] = size[axis] + (t if axis == u else -t * 0.0)
+                sz[other] = t
+                Part.box(self, tuple(cc), tuple(sz), fm)
+        if size[u] > 2.4:   # a mullion across wide panes
+            n = int(size[u] // 1.6)
+            for k in range(1, n + 1):
+                cc = list(c)
+                cc[u] += -size[u] / 2 + k * size[u] / (n + 1)
+                sz = [0.0, 0.0, 0.0]
+                sz[thin] = depth
+                sz[u] = t * 0.7
+                sz[v] = size[v]
+                Part.box(self, tuple(cc), tuple(sz), fm)
 
     def cyl(self, a, b, r, m, seg=16, cap=True, r2=None, axis_up=None):
         """Cylinder (or cone if r2) from point a to point b."""
@@ -378,13 +465,110 @@ def text_polys(text, size=1.0, align="CENTER"):
     return polys
 
 
-def add_text(part, text, size, m, mapfn, align="CENTER"):
-    """mapfn(u, v) -> 3D point on the surface for text coordinate (u, v)."""
+WINDOW_FRAMES = True   # glass panes made with Part.box get a frame (see Part._window_frame)
+_snap = {"n": -1, "bvh": None}
+_hb = {"n": -1, "f": None}
+
+
+def hull_halfbreadth(bin_m=0.5):
+    """lim(y): the hull plating's widest half-breadth at station y (from objects named hull*),
+    linearly interpolated between stations; 0 past the ends."""
+    obs = [o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("hull")]
+    if not obs:
+        return None
+    if len(obs) == _hb["n"]:
+        return _hb["f"]
+    bins = {}
+    for o in obs:
+        mw = o.matrix_world
+        for v in o.data.vertices:
+            p = mw @ v.co
+            k = int(math.floor(p.y / bin_m))
+            bins[k] = max(bins.get(k, 0.0), abs(p.x))
+    ks = sorted(bins)
+    kmin, kmax = ks[0], ks[-1]
+    # fill gaps between stations
+    vals = {}
+    prev = kmin
+    for k in range(kmin, kmax + 1):
+        if k in bins:
+            vals[k] = bins[k]
+            prev = k
+        else:
+            nxt = next(q for q in ks if q > k)
+            t = (k - prev) / (nxt - prev)
+            vals[k] = bins[prev] * (1 - t) + bins[nxt] * t
+
+    def f(y):
+        k = int(math.floor(y / bin_m))
+        if k < kmin or k > kmax:
+            return 0.0
+        return vals[k]
+    _hb["n"] = len(obs)
+    _hb["f"] = f
+    return f
+
+
+def _hull_bvh():
+    """BVH of the finished hull plating (objects named hull*), rebuilt when new ones appear."""
+    from mathutils.bvhtree import BVHTree
+    obs = [o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("hull")]
+    if len(obs) != _snap["n"]:
+        _snap["n"] = len(obs)
+        bm = bmesh.new()
+        for o in obs:
+            tmp = bmesh.new()
+            tmp.from_mesh(o.data)
+            tmp.transform(o.matrix_world)
+            me = bpy.data.meshes.new("_snap")
+            tmp.to_mesh(me)
+            tmp.free()
+            bm.from_mesh(me)
+            bpy.data.meshes.remove(me)
+        _snap["bvh"] = BVHTree.FromBMesh(bm) if obs else None
+        bm.free()
+    return _snap["bvh"]
+
+
+def snap_to_hull(p, inward, reach=0.8, lift=0.03):
+    """Moves p onto the real hull mesh along `inward` (the loft between sections is not exactly the
+    analytic hull, so text placed from the formula can float off or sink in). Unchanged if no hit."""
+    bvh = _hull_bvh()
+    if bvh is None:
+        return p, None
+    d = Vector(inward).normalized()
+    start = p - d * reach
+    loc, nrm, _i, dist = bvh.ray_cast(start, d, reach * 2.0)
+    if loc is None:
+        return p, False
+    if nrm.dot(d) > 0:
+        nrm = -nrm
+    return loc + nrm * lift, True
+
+
+def add_text(part, text, size, m, mapfn, align="CENTER", inward="auto"):
+    """mapfn(u, v) -> 3D point on the surface for text coordinate (u, v). Side text (|x| > 0.3 m) is
+    snapped onto the hull mesh so the letters lie on the plating; pass inward=None to skip that,
+    or a direction vector (e.g. (0, 1, 0) for a transom)."""
     for poly in text_polys(text, size, align):
         area = sum(poly[i - 1][0] * poly[i][1] - poly[i][0] * poly[i - 1][1] for i in range(len(poly)))
         if area < 0:
             poly = poly[::-1]
-        vs = [part.bm.verts.new(mapfn(u, v)) for u, v in poly]
+        pts = []
+        missed = False
+        for u, v in poly:
+            q = mapfn(u, v)
+            hit = None
+            if inward == "auto":
+                if abs(q.x) > 0.3:
+                    q, hit = snap_to_hull(q, (-math.copysign(1.0, q.x), 0.0, 0.0))
+            elif inward is not None:
+                q, hit = snap_to_hull(q, inward)
+            missed = missed or hit is False
+            pts.append(q)
+        if missed:
+            continue   # this bit of the letter would hang off the end of the hull
+        vs = [part.bm.verts.new(q) for q in pts]
         try:
             f = part.bm.faces.new(vs)
             f.material_index = part.mi(m)

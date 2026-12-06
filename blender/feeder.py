@@ -62,10 +62,13 @@ def build(out):
     S.bulwark(dk, ys, fedge, lambda y: 1.1, M["hull"], M["house"], y_range=(FC_Y, h), stays=1.6)
     # breakwater at the aft end of the forecastle
     zf = H.zd(FC_Y) + FC_H
-    dk.box((0, FC_Y + 1.5, zf + 1.6), (B - 4.0, 0.3, 3.2), M["house"])
+    bw = S.Part("breakwater")
+    bw.box((0, FC_Y + 1.5, zf + 1.6), (B - 4.0, 0.3, 3.2), M["house"])
     for k in range(9):
         x = -B / 2 + 3 + k * (B - 6) / 8
-        dk.box((x, FC_Y + 2.1, zf + 1.4), (0.15, 1.2, 2.8), M["house"])
+        bw.box((x, FC_Y + 2.1, zf + 1.4), (0.15, 1.2, 2.8), M["house"])
+    bw.fit_to_hull(margin=0.4, clamp=True)
+    bw.finish(root, smooth_angle=40)
     dk.finish(root, smooth_angle=40)
 
     # ------------------------------------------------ hatch covers, lashing bridges and containers

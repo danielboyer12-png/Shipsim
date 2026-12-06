@@ -93,6 +93,7 @@ def build(out):
     for s in (-1, 1):
         x = s * (H.B / 2 - 0.6)
         hc.railing([(x, y0 - 1, H.zd(y0) + 0.0), (x, y1 + 1, H.zd(y1) + 0.0)], M["house"], h=1.0, spacing=2.0)
+    hc.fit_to_hull(margin=0.6, clamp=True)
     hc.finish(root, smooth_angle=30)
 
     # ---------------------------------------------------------- forecastle gear
