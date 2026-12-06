@@ -418,10 +418,10 @@ func _sea() -> void:
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
 	# far sea beyond the detailed patch
+	# a ring with a hole where the detailed sea is: a full plane under the detailed sea poked up
+	# through the wave troughs as flat, straight-edged patches
 	var far := MeshInstance3D.new()
-	var fm := PlaneMesh.new()
-	fm.size = Vector2(60000, 60000)
-	far.mesh = fm
+	far.mesh = _far_ring(3600.0, 30000.0, 64)
 	far.position.y = -0.4
 	far.material_override = sea_mat
 	far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -435,6 +435,20 @@ func _notification(what: int) -> void:
 			"play", "map": set_screen("menu")
 			"select": set_screen("map")
 			_: get_tree().quit()
+
+
+static func _far_ring(r0: float, r1: float, seg: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for k in seg:
+		var a0 := TAU * k / seg
+		var a1 := TAU * (k + 1) / seg
+		var p := [Vector3(cos(a0) * r0, 0, sin(a0) * r0), Vector3(cos(a0) * r1, 0, sin(a0) * r1),
+			Vector3(cos(a1) * r1, 0, sin(a1) * r1), Vector3(cos(a1) * r0, 0, sin(a1) * r0)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.add_vertex(p[i])
+	return st.commit()
 
 
 func _unhandled_input(event: InputEvent) -> void:

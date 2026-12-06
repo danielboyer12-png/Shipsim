@@ -30,7 +30,10 @@ float sea_hash(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 float sea_noise(vec2 p) {
-	vec2 i = mod(floor(p), 2048.0); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(sea_hash(i), sea_hash(i + vec2(1, 0)), u.x), mix(sea_hash(i + vec2(0, 1)), sea_hash(i + vec2(1, 1)), u.x), u.y);
+	// wrap each corner after stepping to it: wrapping only the cell made the +1 neighbour of
+	// cell 2047 read cell 2048 instead of 0, a hard seam along x = 0, z = 0 and every 2048 cells
+	vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 i0 = mod(i, 2048.0); vec2 i1 = mod(i + 1.0, 2048.0);
+	return mix(mix(sea_hash(i0), sea_hash(vec2(i1.x, i0.y)), u.x), mix(sea_hash(vec2(i0.x, i1.y)), sea_hash(i1), u.x), u.y);
 }
 #endif

@@ -151,7 +151,12 @@ func _slice_profile(ship: Node3D, sim: VesselSim) -> void:
 	profile = wl[0]
 	hull_bow = wl[1].x
 	hull_stern = wl[1].y
-	mask_profile = _slice_at(ship, sim, mask_y, wl[1])[0]
+	var ms := _slice_at(ship, sim, mask_y, wl[1])
+	mask_profile = ms[0]
+	# twin hulls: open water runs between them, so hide none (each demihull's own closed mesh
+	# covers the water inside it)
+	if ms[2]:
+		mask_profile.fill(0.0)
 	hull_half_beam = 0.0
 	for i in PROFILE_BINS:
 		hull_half_beam = maxf(hull_half_beam, profile[i])
@@ -204,6 +209,9 @@ func _slice_at(ship: Node3D, sim: VesselSim, cut_y: float, span_in: Vector2) -> 
 	var bins := PackedFloat32Array()
 	bins.resize(PROFILE_BINS)
 	bins.fill(0.0)
+	var inner := PackedFloat32Array()   # innermost crossing per bin: well off the centreline on a catamaran
+	inner.resize(PROFILE_BINS)
+	inner.fill(INF)
 	if span_in != Vector2.ZERO:
 		zlo = span_in.x
 		zhi = span_in.y
@@ -224,11 +232,19 @@ func _slice_at(ship: Node3D, sim: VesselSim, cut_y: float, span_in: Vector2) -> 
 				var x := absf(lerpf(sg.x, sg.z, f))
 				var bi := clampi(int((lerpf(sg.y, sg.w, f) - zlo) / span * PROFILE_BINS), 0, PROFILE_BINS - 1)
 				bins[bi] = maxf(bins[bi], x)
+				inner[bi] = minf(inner[bi], x)
 		# fill bins no segment landed in
 		for i in range(1, PROFILE_BINS - 1):
 			if bins[i] == 0.0:
 				bins[i] = 0.5 * (bins[i - 1] + bins[i + 1])
-	return [bins, Vector2(zlo, zhi)]
+	var split := 0
+	var filled := 0
+	for i in PROFILE_BINS:
+		if inner[i] < INF:
+			filled += 1
+			if inner[i] > 0.3 and inner[i] < bins[i] * 0.75:
+				split += 1
+	return [bins, Vector2(zlo, zhi), filled > 0 and split > filled * 0.4]
 
 
 func _mesh_instances(n: Node) -> Array[MeshInstance3D]:
@@ -376,13 +392,13 @@ static func sea_mesh(outer_radius := 4000.0, segments := 192, inner := 1.0, rati
 			verts.append(Vector3(cos(a) * radii[ri], 0.0, sin(a) * radii[ri]))
 			norms.append(Vector3.UP)
 	for s in segments:
-		idx.append_array([0, 1 + (s + 1) % segments, 1 + s])
+		idx.append_array([0, 1 + s, 1 + (s + 1) % segments])
 	for ri in range(1, radii.size() - 1):
 		var base := 1 + (ri - 1) * segments
 		var nxt := base + segments
 		for s in segments:
 			var s1 := (s + 1) % segments
-			idx.append_array([base + s, base + s1, nxt + s, base + s1, nxt + s1, nxt + s])
+			idx.append_array([base + s, nxt + s, base + s1, base + s1, nxt + s, nxt + s1])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts

@@ -12,8 +12,6 @@ uniform sampler2D depth_tex : filter_linear, repeat_disable;
 uniform vec2 depth_origin = vec2(0.0);
 uniform float depth_span = 0.0;
 varying float vdepth;
-varying vec2 vuv;      // this water's place in the depth / colour patch
-varying vec2 vuv_raw;  // same, unclamped, for the per-pixel depth read
 // Harbour-water palette: less saturated than the original so shallow bays read as
 // green-blue water rather than glowing cyan.
 uniform vec3 deep_col : source_color = vec3(0.03, 0.15, 0.23);
@@ -25,15 +23,33 @@ varying float crest;
 varying vec3 wpos;
 varying vec2 spos;   // scene xz of this bit of water, for the hull effects
 
+// Cubic B-spline read of the depth patch from four bilinear taps. Plain bilinear has kinks at
+// every texel edge (187 m apart), and the depth-shaded colour drew them as long straight seams.
+float depth_smooth(vec2 uv) {
+	vec2 sz = vec2(textureSize(depth_tex, 0));
+	vec2 t = uv * sz - 0.5;
+	vec2 f = fract(t);
+	vec2 i = t - f;
+	vec2 f2 = f * f; vec2 f3 = f2 * f;
+	vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+	vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+	vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+	vec2 w3 = f3 / 6.0;
+	vec2 g0 = w0 + w1; vec2 g1 = w2 + w3;
+	vec2 h0 = (i - 1.0 + w1 / g0 + 0.5) / sz;
+	vec2 h1 = (i + 1.0 + w3 / g1 + 0.5) / sz;
+	float a = textureLod(depth_tex, vec2(h0.x, h0.y), 0.0).r;
+	float b = textureLod(depth_tex, vec2(h1.x, h0.y), 0.0).r;
+	float c = textureLod(depth_tex, vec2(h0.x, h1.y), 0.0).r;
+	float d = textureLod(depth_tex, vec2(h1.x, h1.y), 0.0).r;
+	return mix(mix(d, c, g0.x), mix(b, a, g0.x), g0.y);
+}
+
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vdepth = depth_m;
-	vuv = vec2(0.5);
-	vuv_raw = vec2(-1.0);
 	if (depth_span > 0.0) {
 		vec2 uv = (w.xz + depth_shift - depth_origin) / depth_span;
-		vuv = clamp(uv, vec2(0.0), vec2(1.0));
-		vuv_raw = uv;
 		if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) vdepth = textureLod(depth_tex, uv, 0.0).r * 2000.0;
 	}
 	float amp_k = smoothstep(0.0, 8.0, vdepth);
@@ -51,8 +67,13 @@ void vertex() {
 
 void fragment() {
 	// depth per pixel, so shore lines and shallows follow the chart, not the sea mesh's triangles
+	// patch uv from this pixel's own world position (interpolated uv varyings lose precision
+	// on some GPUs and stepped along the sea mesh's triangles)
+	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 puv = depth_span > 0.0 ? (wp.xz + depth_shift - depth_origin) / depth_span : vec2(-1.0);
+	vec2 cuv = depth_span > 0.0 ? clamp(puv, vec2(0.0), vec2(1.0)) : vec2(0.5);
 	float fdepth = vdepth;
-	if (vuv_raw.x > 0.0 && vuv_raw.y > 0.0 && vuv_raw.x < 1.0 && vuv_raw.y < 1.0) fdepth = textureLod(depth_tex, vuv_raw, 0.0).r * 2000.0;
+	if (puv.x > 0.0 && puv.y > 0.0 && puv.x < 1.0 && puv.y < 1.0) fdepth = depth_smooth(puv) * 2000.0;
 	if (fdepth < -0.5) discard;
 	vec2 xz = wpos.xz;
 	float dist = length(VERTEX);
@@ -62,7 +83,7 @@ void fragment() {
 	float n2 = sea_noise(xz * 1.3 - vec2(0.0, wave_time * 0.5));
 	vec3 nw = wnorm + vec3(n1 - 0.5, 0.0, n2 - 0.5) * 0.14 * near;
 	float glow = 0.0;
-	vec3 col = water_colour_on ? water_colour(texture(water_colour_tex, vuv), fdepth, sand_col, glow)
+	vec3 col = water_colour_on ? water_colour(texture(water_colour_tex, cuv), fdepth, sand_col, glow)
 		: bathymetry_tone(fdepth, sand_col, shallow_col, mid_col, deep_col);
 	float shore = (1.0 - smoothstep(0.2, 2.5, fdepth)) * smoothstep(0.0, 0.6, n2 + 0.3 * sin(wave_time * 1.3 + fdepth * 3.0));
 	col *= 1.0 + clamp(crest * 0.12, -0.15, 0.25);
@@ -105,21 +126,22 @@ void fragment() {
 		foam = max(foam, clamp(max(contact, max(bow, wash * step(-0.1 * len, aft))), 0.0, 1.0));
 		// ripples running out from the hull: normal ripples only, brighter as the ship moves or bobs
 		if (fx_quality > 0) {
-			float rd = d;
-			float amp = (0.06 + 0.22 * max(spd_k, bob)) * exp(-rd / (2.0 + 0.08 * len)) * (1.0 - smoothstep(0.0, 1.0, -rd));
+			// ripples run out from a capsule around the hull: smooth everywhere, so its gradient
+			// has no creases (the true outline's corners drew straight seams across the sea)
+			float hbm = hull_dims[i].w;
+			float mid = (hull_dims[i].x + hull_dims[i].y) * 0.5;
+			float cy = clamp(l.y, min(hull_dims[i].x + hbm, mid), max(hull_dims[i].y - hbm, mid));
+			vec2 cv = vec2(l.x, l.y - cy);
+			float cl = max(length(cv), 1e-4);
+			float rd = cl - hbm * 0.9;
+			float amp = (0.06 + 0.22 * max(spd_k, bob)) * exp(-max(rd, 0.0) / (2.0 + 0.08 * len)) * smoothstep(-1.0, 0.5, rd);
 			amp *= smoothstep(0.15, 0.75, sea_noise(xz * 0.6 + vec2(wave_time * 0.4, -wave_time * 0.2)));
 			float k = 6.2832 / (0.9 + 0.03 * len);
 			float ph = rd * k - wave_time * 5.0;
 			float rip = cos(ph + bn * 2.5) * amp;
-			// gradient of d in scene xz from screen derivatives (no extra texture reads)
-			vec2 dpx = dFdx(spos); vec2 dpy = dFdy(spos);
-			float ddx = dFdx(d); float ddy = dFdy(d);
-			float det = dpx.x * dpy.y - dpx.y * dpy.x;
-			if (abs(det) > 1e-6) {
-				vec2 g = vec2(ddx * dpy.y - ddy * dpx.y, ddy * dpx.x - ddx * dpy.x) / det;
-				float gl = length(g);
-				if (gl > 1e-3) nw.xz -= (g / gl) * rip * near;
-			}
+			vec2 gl = cv / cl;
+			float c = hull_pose[i].z; float sn = hull_pose[i].w;
+			nw.xz -= vec2(gl.x * c - gl.y * sn, gl.x * sn + gl.y * c) * rip * near;
 			col *= 1.0 + rip * 0.15;
 		}
 	}
@@ -127,5 +149,5 @@ void fragment() {
 	ALBEDO = mix(col, vec3(0.92, 0.95, 0.95), foam);
 	ROUGHNESS = mix(mix(0.07, 0.22, smoothstep(60.0, 900.0, dist)), 0.75, foam);
 	SPECULAR = mix(0.45, 0.2, foam);
-	EMISSION = col * glow * 0.2 * (1.0 - foam);   // light back up from a bright, clear-water bottom
+	EMISSION = col * glow * 0.2 * (1.0 - foam);
 }
