@@ -362,7 +362,7 @@ func build() -> void:
 		_add(thruster)
 	# horn: round button under the top buttons, held down to sound
 	var horn := HornButton.new()
-	horn.rect = Rect2(vs.x - pad - u * 0.75, pad * 0.6 + u * 0.55, u * 0.75, u * 0.75)
+	horn.rect = Rect2(vs.x - pad - u * 0.62, pad * 0.6 + u * 0.52, u * 0.6, u * 0.6)
 	_add(horn)
 	# top-right buttons: camera, ship, time
 	var bw := u * 0.95
